@@ -111,9 +111,15 @@ per-query cost beyond the Gemini calls.
 
 ### Behind a TLS-inspecting proxy
 
-If outbound HTTPS fails with `CERTIFICATE_VERIFY_FAILED`, generate a CA bundle
-first — see [certs/README.md](certs/README.md). On an ordinary network you can
-skip this.
+Docker needs nothing extra — containers were verified to reach PyPI,
+HuggingFace, GitHub and the Gemini API with the stock system roots.
+
+Running **locally without Docker** on a corporate network is where this bites:
+the host may re-sign outbound HTTPS with an internal root CA that certifi does
+not trust, and calls then fail with `CERTIFICATE_VERIFY_FAILED` (on gRPC they
+hang indefinitely instead). If that happens, generate a CA bundle — see
+[certs/README.md](certs/README.md). `app/tls.py` picks it up automatically and
+no-ops when it is absent.
 
 ### Running without Docker
 

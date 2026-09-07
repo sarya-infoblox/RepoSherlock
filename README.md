@@ -81,6 +81,40 @@ http://localhost:8000
 
 The Swagger UI for every endpoint is at http://localhost:8000/docs.
 
+---
+
+## Setup for New Users
+
+1. **Get a Gemini API key** (free, no credit card)
+   - Go to https://aistudio.google.com
+   - Click "Get API Key" → "Create API key"
+
+2. **Get a GitHub token** — optional
+   - Only needed to *publish* reports back to GitHub. Fetching public issues
+     and PRs works without one (rate limited to 60 requests/hour).
+   - Go to https://github.com/settings/tokens
+   - Generate new token (classic)
+   - Select scope: `repo`, `read:user`
+
+3. **Run**
+
+```bash
+cp .env.example .env
+# Paste your keys in .env
+docker compose up --build
+# Open http://localhost:8000
+```
+
+Everything the project depends on has a free tier: the Gemini API key, the
+GitHub token, Qdrant and Docker. Embeddings run locally on CPU, so there is no
+per-query cost beyond the Gemini calls.
+
+### Behind a TLS-inspecting proxy
+
+If outbound HTTPS fails with `CERTIFICATE_VERIFY_FAILED`, generate a CA bundle
+first — see [certs/README.md](certs/README.md). On an ordinary network you can
+skip this.
+
 ### Running without Docker
 
 ```bash

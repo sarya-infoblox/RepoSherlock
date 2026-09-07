@@ -1,0 +1,192 @@
+/* ─── Base ──────────────────────────────────────── */
+/* Bootstrap 5.3 gives .card its own color: var(--bs-body-color). Left at the
+   light-theme default, every card's text renders near-black on the dark
+   surface and is effectively invisible. */
+:root {
+    --bs-body-color: #c9d1d9;
+    --bs-body-bg: #0d1117;
+    --bs-secondary-color: #8b949e;
+    --bs-emphasis-color: #f0f6fc;
+    --bs-border-color: #30363d;
+}
+.card, .card-header, .card-body, .form-label, .form-check-label {
+    color: #c9d1d9;
+}
+
+body {
+    background: #0d1117;
+    color: #c9d1d9;
+    min-height: 100vh;
+}
+
+/* ─── Navbar ────────────────────────────────────── */
+.navbar {
+    background: #161b22 !important;
+    border-bottom: 1px solid #30363d;
+}
+
+/* ─── Tabs ──────────────────────────────────────── */
+.nav-tabs {
+    border-bottom: 1px solid #30363d;
+}
+.nav-tabs .nav-link {
+    color: #8b949e;
+    border: none;
+    padding: 10px 20px;
+    transition: all 0.2s;
+}
+.nav-tabs .nav-link:hover {
+    color: #c9d1d9;
+    border-bottom: 2px solid #8b949e;
+}
+.nav-tabs .nav-link.active {
+    background: transparent;
+    color: #ffc107;
+    border-bottom: 2px solid #ffc107;
+}
+
+/* ─── Cards ─────────────────────────────────────── */
+.card {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+}
+.card-header {
+    background: #1c2028;
+    border-bottom: 1px solid #30363d;
+    padding: 14px 18px;
+}
+
+/* ─── Form Controls ─────────────────────────────── */
+.form-control, .form-select {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+}
+.form-control:focus, .form-select:focus {
+    background: #0d1117;
+    border-color: #ffc107;
+    color: #c9d1d9;
+    box-shadow: 0 0 0 0.2rem rgba(255, 193, 7, 0.15);
+}
+.form-control::placeholder {
+    color: #484f58;
+}
+
+/* ─── Buttons ───────────────────────────────────── */
+.btn-warning {
+    background: #ffc107;
+    border-color: #ffc107;
+    color: #000;
+    font-weight: 600;
+}
+.btn-warning:hover {
+    background: #e0a800;
+    border-color: #e0a800;
+    color: #000;
+}
+.btn-outline-secondary {
+    border-color: #30363d;
+    color: #8b949e;
+}
+.btn-outline-secondary:hover {
+    background: #21262d;
+    border-color: #8b949e;
+    color: #c9d1d9;
+}
+.btn-check:checked + .btn-outline-secondary {
+    background: #ffc107;
+    border-color: #ffc107;
+    color: #000;
+}
+
+/* ─── Result Panel ──────────────────────────────── */
+.result-panel {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 24px;
+    min-height: 200px;
+}
+.result-panel:empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.result-panel:empty::after {
+    content: "Results will appear here";
+    color: #484f58;
+    font-style: italic;
+}
+
+/* ─── Markdown Rendered Content ─────────────────── */
+.result-panel h2 {
+    color: #ffc107;
+    font-size: 1.2rem;
+    margin-top: 24px;
+    margin-bottom: 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #30363d;
+}
+.result-panel h2:first-child {
+    margin-top: 0;
+}
+.result-panel ul {
+    padding-left: 20px;
+}
+.result-panel li {
+    margin-bottom: 4px;
+}
+.result-panel code {
+    background: #0d1117;
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: #79c0ff;
+    font-size: 0.9em;
+}
+.result-panel pre {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 14px;
+    overflow-x: auto;
+}
+.result-panel pre code {
+    background: transparent;
+    padding: 0;
+}
+
+/* ─── Spinner ───────────────────────────────────── */
+.spinner-border {
+    width: 3rem;
+    height: 3rem;
+}
+
+/* ─── Source Chips ──────────────────────────────── */
+.source-chip {
+    display: inline-block;
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 20px;
+    padding: 4px 12px;
+    margin: 4px;
+    font-size: 0.8rem;
+    color: #8b949e;
+}
+.source-chip .score {
+    color: #3fb950;
+    font-weight: bold;
+}
+
+/* ─── Alerts ────────────────────────────────────── */
+.alert-dark {
+    background: #21262d;
+    border-color: #30363d;
+    color: #c9d1d9;
+}
+
+/* ─── Switch ────────────────────────────────────── */
+.form-check-input:checked {
+    background-color: #ffc107;
+    border-color: #ffc107;
+}

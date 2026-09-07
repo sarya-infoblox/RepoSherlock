@@ -1,0 +1,5 @@
+{
+  "title": "VM deployment failed \u2014 IP allocation error in NIOS Grid",
+  "description": "VM provisioning fails while allocating an IP address from the DHCP pool. Started happening after the NIOS 9.0 upgrade. The deployment automation calls the WAPI to allocate a fixed address, but the API returns a 404. Multiple VMs are stuck in provisioning state.",
+  "logs": "2024-08-15 10:23:41 ERROR - DHCP pool exhausted for network 192.168.1.0/24\n2024-08-15 10:23:42 ERROR - WAPI call failed: POST /wapi/v2.12/fixedaddress returned 404\n2024-08-15 10:23:42 ERROR - Response body: {\"text\": \"Unknown object type\"}\n2024-08-15 10:23:43 CRITICAL - VM provisioning failed for vm-web-prod-07\nTraceback (most recent call last):\n  File \"deploy.py\", line 142, in allocate_ip\n    response = session.post(f\"{grid_url}/wapi/v2.12/fixedaddress\", json=payload)\n  File \"nios_client.py\", line 89, in post\n    raise APIError(f\"WAPI returned {response.status_code}\")\nnios_client.APIError: WAPI returned 404"
+}

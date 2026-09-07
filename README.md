@@ -1,0 +1,142 @@
+# 🔍 RepoSherlock
+
+**AI-Powered Investigation for GitHub Repos, Issues & PRs**
+
+RepoSherlock is an AI engineering assistant that investigates GitHub issues, reviews pull requests, and answers questions about your documentation — powered by Google Gemini and RAG (Retrieval-Augmented Generation).
+
+---
+
+## Features
+
+### 🐛 Issue Investigator
+Paste a GitHub issue URL or describe a problem manually. RepoSherlock analyses logs, stacktraces, and context to produce a structured investigation report with root cause, confidence score, evidence, and suggested fixes.
+
+### 📝 PR Analyser
+Paste a GitHub PR URL or provide a diff manually. RepoSherlock reviews code changes for bugs, security issues, performance concerns, missing tests, and provides an overall recommendation.
+
+### 📚 Doc Assistant (RAG)
+Upload your documentation (PDF, Markdown, text files). Ask questions in natural language. RepoSherlock finds the most relevant sections and answers grounded in your actual docs — no hallucination.
+
+### 🔗 GitHub Integration
+- Fetch issues and PRs directly from any GitHub repo
+- Publish investigation reports back to GitHub as comments
+- User-controlled: manual publish button (no auto-posting without consent)
+
+---
+
+## Tech Stack
+
+| Component | Technology |
+|-----------|-----------|
+| Backend | FastAPI (Python 3.11) |
+| LLM | Google Gemini 3.5 Flash (configurable via `GEMINI_MODEL`) |
+| Vector DB | Qdrant |
+| Embeddings | Sentence Transformers (all-MiniLM-L6-v2, 384-dim) |
+| Frontend | HTML, Bootstrap 5, JavaScript |
+| Containerisation | Docker Compose |
+
+---
+
+## Architecture
+
+```text
+GitHub Issue/PR URL
+        │
+        ▼
+┌───────────────────┐      ┌──────────────┐
+│  FastAPI Backend  │─────▶│  Gemini API  │
+│                   │      └──────────────┘
+│  /investigate     │
+│  /analyse         │      ┌──────────────┐
+│  /docs            │─────▶│    Qdrant    │
+│  /github          │      │  Vector DB   │
+└───────────────────┘      └──────────────┘
+        │
+        ▼
+ Investigation Report
+        │
+        ▼
+ Published to GitHub (user-controlled)
+```
+
+---
+
+## Quick Start
+
+```bash
+# Clone
+git clone https://github.com/YOUR_USERNAME/RepoSherlock.git
+cd RepoSherlock
+
+# Set environment variables
+cp .env.example .env
+# Edit .env with your GEMINI_API_KEY (and GITHUB_TOKEN if you want to publish)
+
+# Run with Docker (recommended)
+docker compose up --build
+
+# Open
+http://localhost:8000
+```
+
+The Swagger UI for every endpoint is at http://localhost:8000/docs.
+
+### Running without Docker
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+docker run -p 6333:6333 qdrant/qdrant      # Qdrant must be reachable
+uvicorn app.main:app --reload
+```
+
+---
+
+## Environment Variables
+
+| Variable | Description | Required | Default |
+|----------|-------------|----------|---------|
+| `GEMINI_API_KEY` | Google Gemini API key ([aistudio.google.com](https://aistudio.google.com)) | Yes | — |
+| `GITHUB_TOKEN` | GitHub Personal Access Token, `repo` scope | No — reads work unauthenticated at 60 req/hr; **required to publish comments** | — |
+| `GEMINI_MODEL` | Gemini model id | No | `gemini-3.5-flash` |
+| `GEMINI_TIMEOUT` | Seconds before a Gemini call is abandoned | No | `120` |
+| `GITHUB_TIMEOUT` | Seconds before a GitHub call is abandoned | No | `30` |
+| `GITHUB_MAX_DIFF_CHARS` | Diff truncation limit sent to the model | No | `60000` |
+| `QDRANT_HOST` | Qdrant hostname (`qdrant` under Compose) | No | `localhost` |
+| `QDRANT_PORT` | Qdrant port | No | `6333` |
+
+---
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/investigate/issue` | Investigate an issue (manual input) |
+| POST | `/analyse/pr` | Analyse a PR (manual input) |
+| POST | `/github/investigate` | Investigate an issue or PR from a GitHub URL |
+| POST | `/github/post-back` | Publish report to GitHub (requires `GITHUB_TOKEN`) |
+| GET/POST | `/github/settings` | Read/toggle the auto-post flag |
+| POST | `/docs/upload` | Upload documentation (PDF, MD, TXT, LOG) |
+| POST | `/docs/ask` | Ask questions (RAG) |
+| GET | `/docs/status` | Indexed documents, unindexed files, vector DB health |
+| GET | `/health` | Health check |
+
+---
+
+## Notes
+
+- **Local Python on Intel macOS** requires the pinned ML stack in `requirements.txt`
+  (`torch==2.2.2`, `numpy<2`, `transformers<5`). PyTorch ships no macOS x86_64
+  wheels past 2.2.2, so newer `sentence-transformers` cannot import there. The
+  Docker image is Linux and installs a CPU-only torch build.
+- **`auto_post` is not wired.** The flag is stored and returned, but nothing reads
+  it — publishing to GitHub is always the explicit button/endpoint call.
+- Uploaded files live in `data/uploads/`; their vectors live in Qdrant. A file on
+  disk with no vectors is not searchable, and `/docs/status` reports that
+  explicitly under `not_indexed`.
+
+---
+
+## License
+
+MIT

@@ -1,0 +1,140 @@
+from fastapi import APIRouter, UploadFile, File, HTTPException
+from pydantic import BaseModel
+import shutil
+import os
+
+from app.services.document_service import extract_text, chunk_text
+from app.services.vector_service import (
+    delete_source,
+    get_collection_info,
+    list_indexed_sources,
+    store_chunks,
+)
+from app.services.gemini_service import ask_docs
+
+router = APIRouter(
+    prefix="/docs",
+    tags=["Doc Assistant"]
+)
+
+UPLOAD_DIR = "data/uploads"
+
+
+class QuestionRequest(BaseModel):
+    question: str
+
+
+@router.post("/upload")
+def upload_document(file: UploadFile = File(...)):
+    """
+    Upload a PDF, TXT, or MD file.
+    It gets chunked, embedded, and stored in the vector DB.
+    """
+    # Validate file type
+    allowed = [".pdf", ".txt", ".md", ".log"]
+    ext = os.path.splitext(file.filename)[1].lower()
+
+    if ext not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File type {ext} not supported. Use: {allowed}"
+        )
+
+    # basename() strips any directory part: a client is free to send
+    # "../../etc/authorized_keys" as the filename, and joining that raw would
+    # write outside the upload directory.
+    safe_name = os.path.basename(file.filename)
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    # Save file
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    file_path = os.path.join(UPLOAD_DIR, safe_name)
+    with open(file_path, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    # Extract text. On failure the saved file is removed again — otherwise a
+    # corrupt upload leaves an orphan on disk that can never be indexed and
+    # shows up forever under /docs/status as "not_indexed".
+    try:
+        text = extract_text(file_path)
+    except Exception as exc:
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not read {safe_name}: {exc}"
+        )
+
+    if not text.strip():
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=400,
+            detail="Could not extract any text from the file"
+        )
+
+    # Chunk it
+    chunks = chunk_text(text)
+
+    # Drop any earlier copy of this file before re-indexing, so a repeat
+    # upload replaces its chunks instead of duplicating them.
+    delete_source(safe_name)
+
+    # Store in vector DB
+    stored_count = store_chunks(chunks, source_filename=safe_name)
+
+    return {
+        "filename": safe_name,
+        "chunks_created": stored_count,
+        "total_words": len(text.split()),
+        "status": "uploaded and indexed"
+    }
+
+
+@router.post("/ask")
+def ask_question(req: QuestionRequest):
+    """
+    Ask a question about your uploaded documents.
+    Uses RAG — finds relevant sections, then Gemini answers.
+    """
+    if not req.question.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Question cannot be empty"
+        )
+
+    result = ask_docs(req.question)
+    return result
+
+
+@router.get("/status")
+def docs_status():
+    """
+    Check how many documents/chunks are indexed.
+
+    "Indexed" means retrievable from Qdrant, which is not the same as
+    "present in the upload folder". A file whose vectors are missing cannot
+    be searched, so it is reported separately instead of being listed as
+    though it were available.
+    """
+    info = get_collection_info()
+
+    # Files sitting in the upload folder — not proof of anything searchable
+    files_on_disk = []
+    if os.path.exists(UPLOAD_DIR):
+        files_on_disk = sorted(
+            f for f in os.listdir(UPLOAD_DIR) if not f.startswith(".")
+        )
+
+    # What retrieval can actually return
+    indexed = list_indexed_sources() if info.get("reachable") else []
+    indexed_names = {entry["source"] for entry in indexed}
+
+    return {
+        "indexed_documents": indexed,
+        "not_indexed": [f for f in files_on_disk if f not in indexed_names],
+        "files_on_disk": files_on_disk,
+        # Kept so existing callers of this endpoint do not break; it lists the
+        # folder, which is why it cannot be trusted as an index listing.
+        "uploaded_files": files_on_disk,
+        "vector_db": info,
+    }

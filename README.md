@@ -23,6 +23,15 @@ Paste a GitHub PR URL or provide a diff manually. RepoSherlock reviews code chan
 ### 📚 Doc Assistant (RAG)
 Upload your documentation (PDF, Markdown, text files). Ask questions in natural language. RepoSherlock finds the most relevant sections and answers grounded in your actual docs — no hallucination.
 
+Answers distinguish three outcomes instead of a binary found/not-found, and the
+UI badges which one applied:
+
+| Badge | Meaning |
+|-------|---------|
+| Fully covered | The docs answer the question |
+| Partially covered | The docs cover the subject but not this question — the reply states what *is* covered and what is missing |
+| Not covered | Nothing retrieved clears `RAG_RELEVANCE_FLOOR` (default `0.15`), so Gemini is not called at all |
+
 ### 🔗 GitHub Integration
 - Fetch issues and PRs directly from any GitHub repo
 - Publish investigation reports back to GitHub as comments
@@ -150,6 +159,7 @@ uvicorn app.main:app --reload
 | `GITHUB_MAX_DIFF_CHARS` | Diff truncation limit sent to the model | No | `60000` |
 | `QDRANT_HOST` | Qdrant hostname (`qdrant` under Compose) | No | `localhost` |
 | `QDRANT_PORT` | Qdrant port | No | `6333` |
+| `RAG_RELEVANCE_FLOOR` | Cosine score below which a retrieved chunk counts as unrelated | No | `0.15` |
 
 ---
 

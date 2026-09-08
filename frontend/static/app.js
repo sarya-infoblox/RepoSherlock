@@ -256,8 +256,22 @@ async function askDocs() {
 
         if (!response.ok) { showError("docs", data.detail); return; }
 
+        // Coverage badge — makes the three outcomes visible at a glance rather
+        // than only implied by the prose.
+        const badges = {
+            answered:         ['bg-success',   'Fully covered'],
+            partial_match:    ['bg-warning text-dark', 'Partially covered'],
+            no_relevant_docs: ['bg-secondary', 'Not covered'],
+            no_docs:          ['bg-secondary', 'No documents uploaded']
+        };
+        let html = "";
+        const badge = badges[data.status];
+        if (badge) {
+            html += `<div class="mb-3"><span class="badge ${badge[0]}">${badge[1]}</span></div>`;
+        }
+
         // Show answer
-        let html = renderMarkdown(data.answer || "No answer generated");
+        html += renderMarkdown(data.answer || "No answer generated");
 
         // Show sources
         if (data.sources && data.sources.length > 0) {

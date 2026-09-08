@@ -141,6 +141,13 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     }
 
 
+# Below this cosine score a retrieved chunk is treated as unrelated rather
+# than merely unhelpful. Measured on the sample corpus: an answerable question
+# scored 0.32, a same-topic-but-unanswerable one 0.27, and a question about an
+# entirely different subject 0.07 / -0.01. Tune with RAG_RELEVANCE_FLOOR.
+RELEVANCE_FLOOR = float(os.getenv("RAG_RELEVANCE_FLOOR", "0.15"))
+
+
 def ask_docs(question: str) -> dict:
     """
     This is RAG in action.
@@ -149,8 +156,14 @@ def ask_docs(question: str) -> dict:
     Step 2: Send those chunks + question to Gemini
     Step 3: Gemini answers using YOUR docs as evidence
 
-    Without RAG: Gemini guesses
-    With RAG: Gemini reads your docs first, then answers
+    Three outcomes, deliberately kept distinct, because collapsing them makes
+    the tool look blind:
+
+    - answered           the docs answer the question
+    - partial_match      the docs cover the subject but not this question;
+                         the reply says what IS covered and what is missing
+    - no_relevant_docs   nothing retrieved clears RELEVANCE_FLOOR, so there is
+                         nothing to reason over and Gemini is not called
     """
     # Step 1 — Retrieve relevant chunks
     relevant_chunks = search_similar(question, top_k=5)
@@ -163,10 +176,34 @@ def ask_docs(question: str) -> dict:
             "status": "no_docs"
         }
 
+    # Drop chunks that are not about the subject at all. Retrieval always
+    # returns its top_k, so without this floor an unrelated question still
+    # arrives with five confident-looking citations attached.
+    usable = [c for c in relevant_chunks if c["score"] >= RELEVANCE_FLOOR]
+
+    if not usable:
+        best = max(c["score"] for c in relevant_chunks)
+        return {
+            "question": question,
+            "answer": (
+                "## Answer\n"
+                "Nothing in the uploaded documents is related to this question. "
+                "The closest passage scored "
+                f"{best:.2f} similarity, which is below the relevance floor of "
+                f"{RELEVANCE_FLOOR:.2f}, so there is no basis for an answer here.\n\n"
+                "## Sources Used\n"
+                "None — no passage was relevant enough to cite.\n\n"
+                "## Confidence\n"
+                "High — the corpus does not cover this subject."
+            ),
+            "sources": relevant_chunks,
+            "status": "no_relevant_docs"
+        }
+
     # Step 2 — Build context from chunks
     context = "\n\n---\n\n".join([
         f"[Source: {chunk['source']}]\n{chunk['text']}"
-        for chunk in relevant_chunks
+        for chunk in usable
     ])
 
     # Step 3 — Ask Gemini with context
@@ -174,10 +211,25 @@ def ask_docs(question: str) -> dict:
     You are RepoSherlock — an AI documentation assistant.
 
     Answer the user's question using ONLY the documentation provided below.
-    If the answer is not in the provided documentation, say clearly:
-    "I could not find this in the uploaded documents."
+    Do NOT make up information. Always cite which document you used.
 
-    Do NOT make up information. Always cite which document the answer came from.
+    Judge how well the documentation covers the question, and answer in the
+    matching way:
+
+    1. FULLY COVERED — the documentation answers the question. Answer it.
+
+    2. PARTIALLY COVERED — the documentation is about this subject but does
+       not answer this specific question. Do NOT say you found nothing. Say
+       what the documentation DOES cover, then state plainly what is missing.
+       For example: "The documentation explains how to create a DNS A record
+       via the WAPI using curl and JSON, but it contains no information about
+       doing this with Terraform."
+
+    3. NOT COVERED — the documentation is unrelated to the question. Say:
+       "I could not find this in the uploaded documents."
+
+    Never describe a partially covered question as not covered. Finding
+    related material and identifying the specific gap is the useful answer.
 
     DOCUMENTATION:
     {context}
@@ -187,20 +239,33 @@ def ask_docs(question: str) -> dict:
     Respond in this format:
 
     ## Answer
-    [Your answer based on the documentation]
+    [Your answer, following the coverage rules above]
 
     ## Sources Used
-    [List which documents/sections you used]
+    [Which documents/sections you used]
+
+    ## Coverage
+    [One of: Fully covered / Partially covered / Not covered — plus one line
+    saying what is present and what, if anything, is missing]
 
     ## Confidence
-    [How confident you are — High/Medium/Low — with reason]
+    [High/Medium/Low — with reason]
     """
 
     answer = ask_gemini(prompt)
 
+    # Let the model's own coverage verdict drive the status the UI reads.
+    lowered = answer.lower()
+    if "partially covered" in lowered:
+        status = "partial_match"
+    elif "not covered" in lowered or "could not find this" in lowered:
+        status = "no_relevant_docs"
+    else:
+        status = "answered"
+
     return {
         "question": question,
         "answer": answer,
-        "sources": relevant_chunks,
-        "status": "answered"
+        "sources": usable,
+        "status": status
     }

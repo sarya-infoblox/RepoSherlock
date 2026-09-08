@@ -8,6 +8,12 @@ RepoSherlock is an AI engineering assistant that investigates GitHub issues, rev
 
 ## Features
 
+### 🔍 Investigate (issues and PRs in one tab)
+Paste any GitHub issue or PR URL — the type is detected from the URL and the
+right analysis runs automatically. For manual input, an Issue / Pull Request
+toggle picks the form. The publish button is labelled for whichever type came
+back, so a review can never be posted to an issue thread by mistake.
+
 ### 🐛 Issue Investigator
 Paste a GitHub issue URL or describe a problem manually. RepoSherlock analyses logs, stacktraces, and context to produce a structured investigation report with root cause, confidence score, evidence, and suggested fixes.
 

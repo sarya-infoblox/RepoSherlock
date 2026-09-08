@@ -18,7 +18,7 @@ genai.configure(
 )
 
 # Fast and free tier friendly. Override with GEMINI_MODEL in .env.
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 REQUEST_TIMEOUT = int(os.getenv("GEMINI_TIMEOUT", "120"))
 
 model = genai.GenerativeModel(MODEL_NAME)

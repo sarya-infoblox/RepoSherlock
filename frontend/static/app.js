@@ -1,177 +1,196 @@
 const API = "";  // same origin
 
 // ═══════════════════════════════════════════════════════
-// Issue Investigator
+// Investigate — issues and PRs share one path
+//
+// /github/investigate dispatches on the URL alone, so the old split tabs
+// were a UI fiction over a single endpoint: pasting a PR link into the Issue
+// tab silently rendered a code review, and the publish button would then post
+// it to the wrong thread. Type is now detected once and drives everything.
 // ═══════════════════════════════════════════════════════
 
-let lastIssueReport = "";
-let lastIssueURL = "";
+let lastReport = "";      // markdown of the last result
+let lastURL = "";         // GitHub URL it came from, "" for manual input
+let lastKind = "issue";   // "issue" | "pr" — what the result actually is
 
-function toggleIssueMode(mode) {
-    document.getElementById("issue-url-mode").style.display = mode === "url" ? "block" : "none";
-    document.getElementById("issue-manual-mode").style.display = mode === "manual" ? "block" : "none";
+// Mirrors the server-side parse in github_service.parse_github_url.
+// The host is part of the match: without it, gitlab.com/a/b/issues/1 badges as
+// a GitHub issue and the server then rejects it with a 400.
+function detectKind(url) {
+    const clean = url.split("#")[0].split("?")[0];
+    if (!/(^|\/\/)(www\.)?github\.com\//.test(clean)) return null;
+    if (/\/(issues|issue)\/\d+/.test(clean)) return "issue";
+    if (/\/(pull|pulls)\/\d+/.test(clean)) return "pr";
+    return null;
 }
 
-async function investigateIssue() {
-    const isURL = document.getElementById("issue-mode-url").checked;
-
-    showLoading("issue");
-    clearResult("issue");
-
-    try {
-        let data;
-
-        if (isURL) {
-            const url = document.getElementById("issue-url").value.trim();
-            if (!url) { alert("Please enter a GitHub issue URL"); hideLoading("issue"); return; }
-
-            lastIssueURL = url;
-            const response = await fetch(`${API}/github/investigate`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ url: url })
-            });
-            data = await response.json();
-
-            if (!response.ok) { showError("issue", data.detail); return; }
-
-            const report = data.investigation?.report || data.review?.review || "No report generated";
-            lastIssueReport = report;
-            showResult("issue", report);
-            document.getElementById("issue-postback").style.display = "block";
-
-        } else {
-            const title = document.getElementById("issue-title").value.trim();
-            const desc = document.getElementById("issue-desc").value.trim();
-            const logs = document.getElementById("issue-logs").value.trim();
-
-            if (!title || !desc) { alert("Title and description are required"); hideLoading("issue"); return; }
-
-            const response = await fetch(`${API}/investigate/issue`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title, description: desc, logs })
-            });
-            data = await response.json();
-
-            if (!response.ok) { showError("issue", data.detail); return; }
-
-            lastIssueReport = data.report;
-            showResult("issue", data.report);
-        }
-    } catch (e) {
-        showError("issue", e.message);
-    }
+function setInvMode(mode) {
+    document.getElementById("inv-url-mode").style.display = mode === "url" ? "block" : "none";
+    document.getElementById("inv-manual-mode").style.display = mode === "manual" ? "block" : "none";
 }
 
-async function postBackIssue() {
-    if (!lastIssueURL || !lastIssueReport) {
-        alert("No URL or report available. Investigate via GitHub URL first.");
+function setInvKind(kind) {
+    const isPR = kind === "pr";
+    document.getElementById("inv-issue-fields").style.display = isPR ? "none" : "block";
+    document.getElementById("inv-pr-fields").style.display = isPR ? "block" : "none";
+    document.getElementById("inv-title-label").textContent = isPR ? "PR Title" : "Issue Title";
+}
+
+// Live feedback as the URL is typed, so the type is visible before submitting.
+function updateDetection() {
+    const url = document.getElementById("inv-url").value.trim();
+    const el = document.getElementById("inv-detect");
+
+    if (!url) {
+        el.className = "mb-3 small text-muted";
+        el.textContent = "Paste an issue or pull request URL — the type is detected automatically.";
         return;
     }
-    if (!confirm("Post this investigation report to the GitHub issue?")) return;
+
+    const kind = detectKind(url);
+    const repo = (url.match(/github\.com\/([^/]+\/[^/]+)/) || [])[1];
+
+    if (kind === "issue") {
+        el.className = "mb-3 small";
+        el.innerHTML = '<span class="badge bg-warning text-dark">ISSUE</span>' +
+                       `<span class="text-muted ms-2">${escapeHTML(repo || "")}</span>`;
+    } else if (kind === "pr") {
+        el.className = "mb-3 small";
+        el.innerHTML = '<span class="badge bg-info text-dark">PULL REQUEST</span>' +
+                       `<span class="text-muted ms-2">${escapeHTML(repo || "")}</span>`;
+    } else {
+        el.className = "mb-3 small text-warning";
+        el.textContent = "Not a specific issue or PR URL — needs /issues/42 or /pull/7.";
+    }
+}
+
+async function runInvestigation() {
+    const isURL = document.getElementById("inv-mode-url").checked;
+    document.getElementById("inv-postback").style.display = "none";
+
+    if (isURL) {
+        await investigateFromURL();
+    } else {
+        await investigateManual();
+    }
+}
+
+async function investigateFromURL() {
+    const url = document.getElementById("inv-url").value.trim();
+    if (!url) { alert("Please enter a GitHub issue or PR URL"); return; }
+
+    const kind = detectKind(url);
+    if (!kind) {
+        showError("inv", "That does not look like a specific issue or PR URL. " +
+                         "It needs to end in /issues/42 or /pull/7.");
+        return;
+    }
+
+    document.getElementById("inv-loading-text").textContent =
+        kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
+    showLoading("inv");
+    clearResult("inv");
+
+    try {
+        const response = await fetch(`${API}/github/investigate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: url })
+        });
+        const data = await response.json();
+        if (!response.ok) { showError("inv", data.detail); return; }
+
+        // Trust the server's classification over the client-side guess.
+        lastKind = data.type === "pr" ? "pr" : "issue";
+        lastURL = url;
+        lastReport = lastKind === "pr"
+            ? (data.review && data.review.review)
+            : (data.investigation && data.investigation.report);
+
+        if (!lastReport) {
+            showError("inv", "The server returned no report for this " + lastKind + ".");
+            return;
+        }
+
+        showResult("inv", lastReport);
+        showPublish(lastKind);
+    } catch (e) {
+        showError("inv", e.message);
+    }
+}
+
+async function investigateManual() {
+    const kind = document.getElementById("inv-kind-pr").checked ? "pr" : "issue";
+    const title = document.getElementById("inv-title").value.trim();
+    const desc = document.getElementById("inv-desc").value.trim();
+
+    if (!title || !desc) { alert("Title and description are required"); return; }
+
+    document.getElementById("inv-loading-text").textContent =
+        kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
+    showLoading("inv");
+    clearResult("inv");
+
+    const endpoint = kind === "pr" ? "/analyse/pr" : "/investigate/issue";
+    const payload = kind === "pr"
+        ? {
+              title,
+              description: desc,
+              diff: document.getElementById("inv-diff").value.trim(),
+              files_changed: document.getElementById("inv-files").value.trim()
+          }
+        : {
+              title,
+              description: desc,
+              logs: document.getElementById("inv-logs").value.trim()
+          };
+
+    try {
+        const response = await fetch(`${API}${endpoint}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) { showError("inv", data.detail); return; }
+
+        lastKind = kind;
+        lastURL = "";   // manual input has no thread to publish to
+        lastReport = kind === "pr" ? data.review : data.report;
+        showResult("inv", lastReport);
+        showPublish(kind);
+    } catch (e) {
+        showError("inv", e.message);
+    }
+}
+
+// Publishing needs a GitHub URL, so it stays hidden for manual input.
+function showPublish(kind) {
+    if (!lastURL) return;
+    document.getElementById("inv-postback-label").textContent =
+        kind === "pr" ? "Publish Review to GitHub PR" : "Publish Report to GitHub Issue";
+    document.getElementById("inv-postback").style.display = "block";
+}
+
+async function publishToGitHub() {
+    if (!lastURL || !lastReport) {
+        alert("Nothing to publish. Investigate via a GitHub URL first.");
+        return;
+    }
+
+    const target = lastKind === "pr" ? "pull request" : "issue";
+    if (!confirm(`Post this ${lastKind === "pr" ? "review" : "report"} to the GitHub ${target}?\n\n${lastURL}`)) return;
 
     try {
         const response = await fetch(`${API}/github/post-back`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: lastIssueURL, report: lastIssueReport })
+            body: JSON.stringify({ url: lastURL, report: lastReport })
         });
         const data = await response.json();
 
         if (response.ok) {
-            alert("Report posted to GitHub successfully!");
-        } else {
-            alert("Failed: " + data.detail);
-        }
-    } catch (e) {
-        alert("Error: " + e.message);
-    }
-}
-
-
-// ═══════════════════════════════════════════════════════
-// PR Analyser
-// ═══════════════════════════════════════════════════════
-
-let lastPRReview = "";
-let lastPRURL = "";
-
-function togglePRMode(mode) {
-    document.getElementById("pr-url-mode").style.display = mode === "url" ? "block" : "none";
-    document.getElementById("pr-manual-mode").style.display = mode === "manual" ? "block" : "none";
-}
-
-async function analysePR() {
-    const isURL = document.getElementById("pr-mode-url").checked;
-
-    showLoading("pr");
-    clearResult("pr");
-
-    try {
-        let data;
-
-        if (isURL) {
-            const url = document.getElementById("pr-url").value.trim();
-            if (!url) { alert("Please enter a GitHub PR URL"); hideLoading("pr"); return; }
-
-            lastPRURL = url;
-            const response = await fetch(`${API}/github/investigate`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ url: url })
-            });
-            data = await response.json();
-
-            if (!response.ok) { showError("pr", data.detail); return; }
-
-            const review = data.review?.review || "No review generated";
-            lastPRReview = review;
-            showResult("pr", review);
-            document.getElementById("pr-postback").style.display = "block";
-
-        } else {
-            const title = document.getElementById("pr-title").value.trim();
-            const desc = document.getElementById("pr-desc").value.trim();
-            const diff = document.getElementById("pr-diff").value.trim();
-            const files = document.getElementById("pr-files").value.trim();
-
-            if (!title || !desc) { alert("Title and description are required"); hideLoading("pr"); return; }
-
-            const response = await fetch(`${API}/analyse/pr`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title, description: desc, diff, files_changed: files })
-            });
-            data = await response.json();
-
-            if (!response.ok) { showError("pr", data.detail); return; }
-
-            lastPRReview = data.review;
-            showResult("pr", data.review);
-        }
-    } catch (e) {
-        showError("pr", e.message);
-    }
-}
-
-async function postBackPR() {
-    if (!lastPRURL || !lastPRReview) {
-        alert("No URL or review available. Analyse via GitHub URL first.");
-        return;
-    }
-    if (!confirm("Post this review to the GitHub PR?")) return;
-
-    try {
-        const response = await fetch(`${API}/github/post-back`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: lastPRURL, report: lastPRReview })
-        });
-        const data = await response.json();
-
-        if (response.ok) {
-            alert("Review posted to GitHub successfully!");
+            alert("Posted to GitHub:\n" + (data.comment_url || "(no URL returned)"));
         } else {
             alert("Failed: " + data.detail);
         }

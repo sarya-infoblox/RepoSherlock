@@ -36,13 +36,8 @@
 <div class="container-fluid px-4 mt-4">
     <ul class="nav nav-tabs" id="mainTabs" role="tablist">
         <li class="nav-item">
-            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-investigator">
-                <i class="bi bi-bug"></i> Issue Investigator
-            </button>
-        </li>
-        <li class="nav-item">
-            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-pr">
-                <i class="bi bi-git"></i> PR Analyser
+            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-investigate">
+                <i class="bi bi-search"></i> Investigate
             </button>
         </li>
         <li class="nav-item">
@@ -59,58 +54,93 @@
 
     <div class="tab-content mt-4">
 
-        <!-- ═══ TAB 1: Issue Investigator ═══ -->
-        <div class="tab-pane fade show active" id="tab-investigator">
+        <!-- ═══ TAB 1: Investigate (issues + PRs) ═══ -->
+        <div class="tab-pane fade show active" id="tab-investigate">
             <div class="row">
                 <div class="col-lg-5">
                     <div class="card">
                         <div class="card-header">
-                            <h5 class="mb-0"><i class="bi bi-bug"></i> Investigate an Issue</h5>
+                            <h5 class="mb-0"><i class="bi bi-search"></i> Investigate an Issue or PR</h5>
                         </div>
                         <div class="card-body">
-                            <!-- Mode toggle -->
+                            <!-- Input mode -->
                             <div class="btn-group w-100 mb-3" role="group">
-                                <input type="radio" class="btn-check" name="issue-mode" id="issue-mode-url" checked
-                                       onchange="toggleIssueMode('url')">
-                                <label class="btn btn-outline-secondary" for="issue-mode-url">
+                                <input type="radio" class="btn-check" name="inv-mode" id="inv-mode-url" checked
+                                       onchange="setInvMode('url')">
+                                <label class="btn btn-outline-secondary" for="inv-mode-url">
                                     <i class="bi bi-link-45deg"></i> GitHub URL
                                 </label>
-                                <input type="radio" class="btn-check" name="issue-mode" id="issue-mode-manual"
-                                       onchange="toggleIssueMode('manual')">
-                                <label class="btn btn-outline-secondary" for="issue-mode-manual">
+                                <input type="radio" class="btn-check" name="inv-mode" id="inv-mode-manual"
+                                       onchange="setInvMode('manual')">
+                                <label class="btn btn-outline-secondary" for="inv-mode-manual">
                                     <i class="bi bi-pencil"></i> Manual Input
                                 </label>
                             </div>
 
-                            <!-- URL mode -->
-                            <div id="issue-url-mode">
-                                <div class="mb-3">
-                                    <label class="form-label">GitHub Issue URL</label>
-                                    <input type="text" class="form-control" id="issue-url"
+                            <!-- URL mode: type is detected from the URL itself -->
+                            <div id="inv-url-mode">
+                                <div class="mb-2">
+                                    <label class="form-label">GitHub Issue or PR URL</label>
+                                    <input type="text" class="form-control" id="inv-url"
+                                           oninput="updateDetection()"
                                            placeholder="https://github.com/owner/repo/issues/42">
+                                </div>
+                                <div id="inv-detect" class="mb-3 small text-muted">
+                                    Paste an issue or pull request URL — the type is detected automatically.
                                 </div>
                             </div>
 
-                            <!-- Manual mode -->
-                            <div id="issue-manual-mode" style="display:none;">
+                            <!-- Manual mode: nothing to detect, so the user picks -->
+                            <div id="inv-manual-mode" style="display:none;">
+                                <div class="btn-group w-100 mb-3" role="group">
+                                    <input type="radio" class="btn-check" name="inv-kind" id="inv-kind-issue" checked
+                                           onchange="setInvKind('issue')">
+                                    <label class="btn btn-outline-secondary" for="inv-kind-issue">
+                                        <i class="bi bi-bug"></i> Issue
+                                    </label>
+                                    <input type="radio" class="btn-check" name="inv-kind" id="inv-kind-pr"
+                                           onchange="setInvKind('pr')">
+                                    <label class="btn btn-outline-secondary" for="inv-kind-pr">
+                                        <i class="bi bi-git"></i> Pull Request
+                                    </label>
+                                </div>
+
                                 <div class="mb-3">
-                                    <label class="form-label">Issue Title</label>
-                                    <input type="text" class="form-control" id="issue-title"
+                                    <label class="form-label" id="inv-title-label">Issue Title</label>
+                                    <input type="text" class="form-control" id="inv-title"
                                            placeholder="VM deployment failed — IP allocation error">
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label">Description</label>
-                                    <textarea class="form-control" id="issue-desc" rows="4"
+                                    <textarea class="form-control" id="inv-desc" rows="4"
                                               placeholder="Describe the issue..."></textarea>
                                 </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Logs / Stacktrace <span class="text-muted">(optional)</span></label>
-                                    <textarea class="form-control font-monospace" id="issue-logs" rows="4"
-                                              placeholder="Paste logs or stacktrace here..."></textarea>
+
+                                <!-- Issue-only fields -->
+                                <div id="inv-issue-fields">
+                                    <div class="mb-3">
+                                        <label class="form-label">Logs / Stacktrace <span class="text-muted">(optional)</span></label>
+                                        <textarea class="form-control font-monospace" id="inv-logs" rows="4"
+                                                  placeholder="Paste logs or stacktrace here..."></textarea>
+                                    </div>
+                                </div>
+
+                                <!-- PR-only fields -->
+                                <div id="inv-pr-fields" style="display:none;">
+                                    <div class="mb-3">
+                                        <label class="form-label">Code Diff <span class="text-muted">(optional)</span></label>
+                                        <textarea class="form-control font-monospace" id="inv-diff" rows="5"
+                                                  placeholder="Paste the diff here..."></textarea>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label">Files Changed <span class="text-muted">(optional)</span></label>
+                                        <input type="text" class="form-control" id="inv-files"
+                                               placeholder="src/main.py, tests/test_main.py">
+                                    </div>
                                 </div>
                             </div>
 
-                            <button class="btn btn-warning w-100 fw-bold" onclick="investigateIssue()">
+                            <button class="btn btn-warning w-100 fw-bold" onclick="runInvestigation()">
                                 <i class="bi bi-search"></i> Investigate
                             </button>
                         </div>
@@ -119,91 +149,14 @@
 
                 <!-- Results -->
                 <div class="col-lg-7">
-                    <div id="issue-loading" class="text-center py-5" style="display:none;">
+                    <div id="inv-loading" class="text-center py-5" style="display:none;">
                         <div class="spinner-border text-warning" role="status"></div>
-                        <p class="mt-2 text-muted">Sherlock is investigating...</p>
+                        <p class="mt-2 text-muted" id="inv-loading-text">Sherlock is investigating...</p>
                     </div>
-                    <div id="issue-result" class="result-panel"></div>
-                    <div id="issue-postback" style="display:none;" class="mt-3">
-                        <button class="btn btn-outline-success" onclick="postBackIssue()">
-                            <i class="bi bi-github"></i> Publish Report to GitHub Issue
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ═══ TAB 2: PR Analyser ═══ -->
-        <div class="tab-pane fade" id="tab-pr">
-            <div class="row">
-                <div class="col-lg-5">
-                    <div class="card">
-                        <div class="card-header">
-                            <h5 class="mb-0"><i class="bi bi-git"></i> Analyse a Pull Request</h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="btn-group w-100 mb-3" role="group">
-                                <input type="radio" class="btn-check" name="pr-mode" id="pr-mode-url" checked
-                                       onchange="togglePRMode('url')">
-                                <label class="btn btn-outline-secondary" for="pr-mode-url">
-                                    <i class="bi bi-link-45deg"></i> GitHub URL
-                                </label>
-                                <input type="radio" class="btn-check" name="pr-mode" id="pr-mode-manual"
-                                       onchange="togglePRMode('manual')">
-                                <label class="btn btn-outline-secondary" for="pr-mode-manual">
-                                    <i class="bi bi-pencil"></i> Manual Input
-                                </label>
-                            </div>
-
-                            <!-- URL mode -->
-                            <div id="pr-url-mode">
-                                <div class="mb-3">
-                                    <label class="form-label">GitHub PR URL</label>
-                                    <input type="text" class="form-control" id="pr-url"
-                                           placeholder="https://github.com/owner/repo/pull/7">
-                                </div>
-                            </div>
-
-                            <!-- Manual mode -->
-                            <div id="pr-manual-mode" style="display:none;">
-                                <div class="mb-3">
-                                    <label class="form-label">PR Title</label>
-                                    <input type="text" class="form-control" id="pr-title"
-                                           placeholder="Fix DHCP pool exhaustion handling">
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Description</label>
-                                    <textarea class="form-control" id="pr-desc" rows="3"
-                                              placeholder="What does this PR do?"></textarea>
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Code Diff <span class="text-muted">(optional)</span></label>
-                                    <textarea class="form-control font-monospace" id="pr-diff" rows="5"
-                                              placeholder="Paste the diff here..."></textarea>
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Files Changed <span class="text-muted">(optional)</span></label>
-                                    <input type="text" class="form-control" id="pr-files"
-                                           placeholder="src/main.py, tests/test_main.py">
-                                </div>
-                            </div>
-
-                            <button class="btn btn-primary w-100 fw-bold" onclick="analysePR()">
-                                <i class="bi bi-code-slash"></i> Analyse PR
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-lg-7">
-                    <div id="pr-loading" class="text-center py-5" style="display:none;">
-                        <div class="spinner-border text-primary" role="status"></div>
-                        <p class="mt-2 text-muted">Reviewing code changes...</p>
-                    </div>
-                    <div id="pr-result" class="result-panel"></div>
-                    <div id="pr-postback" style="display:none;" class="mt-3">
-                        <button class="btn btn-outline-success" onclick="postBackPR()">
-                            <i class="bi bi-github"></i> Publish Review to GitHub PR
+                    <div id="inv-result" class="result-panel"></div>
+                    <div id="inv-postback" style="display:none;" class="mt-3">
+                        <button class="btn btn-outline-success" onclick="publishToGitHub()">
+                            <i class="bi bi-github"></i> <span id="inv-postback-label">Publish Report to GitHub</span>
                         </button>
                     </div>
                 </div>

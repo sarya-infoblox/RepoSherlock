@@ -1,6 +1,8 @@
+import hashlib
 import json
 import os
 import re
+from collections import OrderedDict
 
 from dotenv import load_dotenv
 
@@ -26,6 +28,30 @@ REQUEST_TIMEOUT = int(os.getenv("GEMINI_TIMEOUT", "120"))
 
 model = genai.GenerativeModel(MODEL_NAME)
 
+# Identical prompts return the cached reply. The dominant cost is the API round
+# trip, and its latency is wildly variable: the same one-token prompt measured
+# 1.2s and 30s minutes apart on the free tier. Caching removes that entirely
+# for a repeated question, which is most of what a demo does. Set
+# GEMINI_CACHE=0 to disable.
+CACHE_ENABLED = os.getenv("GEMINI_CACHE", "1") != "0"
+CACHE_MAX_ENTRIES = int(os.getenv("GEMINI_CACHE_SIZE", "128"))
+_response_cache: "OrderedDict[str, str]" = OrderedDict()
+
+
+def cache_stats() -> dict:
+    return {
+        "enabled": CACHE_ENABLED,
+        "entries": len(_response_cache),
+        "max_entries": CACHE_MAX_ENTRIES,
+    }
+
+
+def clear_cache() -> int:
+    count = len(_response_cache)
+    _response_cache.clear()
+    return count
+
+
 def ask_gemini(prompt: str, json_mode: bool = False) -> str:
     """
     Send a prompt to Gemini and get a response back.
@@ -37,6 +63,16 @@ def ask_gemini(prompt: str, json_mode: bool = False) -> str:
     a report, complete with headings. Raising surfaces it as a 500 that the
     frontend shows as an error.
     """
+    key = None
+    if CACHE_ENABLED:
+        key = hashlib.sha256(
+            f"{MODEL_NAME}|{json_mode}|{prompt}".encode()
+        ).hexdigest()
+        hit = _response_cache.get(key)
+        if hit is not None:
+            _response_cache.move_to_end(key)
+            return hit
+
     try:
         # response_mime_type makes the API itself enforce JSON, which is far
         # more reliable than asking the prompt nicely and parsing the result.
@@ -46,9 +82,17 @@ def ask_gemini(prompt: str, json_mode: bool = False) -> str:
             generation_config=config,
             request_options={"timeout": REQUEST_TIMEOUT},
         )
-        return response.text
+        text = response.text
     except Exception as e:
+        # Failures are never cached: a transient outage must not become a
+        # permanent wrong answer for that prompt.
         raise RuntimeError(f"Gemini API failed: {str(e)}")
+
+    if key is not None:
+        _response_cache[key] = text
+        while len(_response_cache) > CACHE_MAX_ENTRIES:
+            _response_cache.popitem(last=False)
+    return text
 
 
 def investigate_issue(title: str, description: str, logs: str = "") -> dict:
@@ -233,7 +277,12 @@ def _normalise_checks(parsed: dict, checklist: dict) -> list[dict]:
                 "severity": check["severity"],
                 "status": status,
                 "evidence": str(reply.get("evidence") or ""),
-                "message": str(reply.get("message") or ""),
+                # The model is told to leave a passing check's message empty;
+                # fill in a stable phrase so the UI and comment do not show a
+                # blank cell.
+                "message": str(reply.get("message") or "").strip() or (
+                    "No issue found" if status in ("pass", "not_applicable") else ""
+                ),
             })
     return normalised
 
@@ -311,6 +360,10 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     Do NOT repeat the check name, category or severity — the application fills
     those in from its own configuration, so echoing them only makes the reply
     longer and the review slower.
+
+    For a check whose status is "pass" or "not_applicable", set both "message"
+    and "evidence" to the empty string. Explaining that nothing was found adds
+    output for no information; only a non-passing check needs a message.
     """
 
     raw = ask_gemini(prompt, json_mode=True)

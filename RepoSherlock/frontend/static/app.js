@@ -467,6 +467,19 @@ function showAutoPostNotice(data) {
     }
 }
 
+// Repeated identical prompts are served from cache, which is what makes a
+// second demo run instant. Clearing forces a fresh answer.
+async function clearCache() {
+    try {
+        const r = await fetch(`${API}/cache/clear`, { method: "POST" });
+        const d = await r.json();
+        alert(`Cleared ${d.cleared} cached response(s).`);
+        checkHealth();
+    } catch (e) {
+        alert("Error: " + e.message);
+    }
+}
+
 async function checkHealth() {
     const div = document.getElementById("system-status");
     try {
@@ -480,6 +493,9 @@ async function checkHealth() {
                 <strong>API:</strong> <span class="text-success">${escapeHTML(hData.status || "unknown")}</span><br>
                 <strong>Vector DB:</strong> ${dData.vector_db?.total_chunks || 0} chunks indexed<br>
                 <strong>Indexed docs:</strong> ${dData.indexed_documents?.length || 0} searchable / ${dData.files_on_disk?.length || 0} on disk<br>
+                <strong>Response cache:</strong> ${hData.response_cache?.entries ?? 0} cached
+                    ${hData.response_cache?.enabled ? "" : "(disabled)"}
+                    <button class="btn btn-sm btn-outline-secondary py-0 ms-1" onclick="clearCache()">Clear</button><br>
                 <strong>GitHub:</strong> ${hData.github_token_configured
                     ? '<span class="badge bg-success">Token configured</span>'
                     : '<span class="badge bg-secondary">No token</span>' +

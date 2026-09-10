@@ -218,6 +218,8 @@ uvicorn app.main:app --reload
 | `QDRANT_HOST` | Qdrant hostname (`qdrant` under Compose) | No | `localhost` |
 | `QDRANT_PORT` | Qdrant port | No | `6333` |
 | `RAG_RELEVANCE_FLOOR` | Cosine score below which a retrieved chunk counts as unrelated | No | `0.15` |
+| `GEMINI_CACHE` | Cache identical prompts in memory (`0` disables) | No | `1` |
+| `GEMINI_CACHE_SIZE` | Cached responses kept before the oldest is dropped | No | `128` |
 
 ---
 
@@ -240,6 +242,34 @@ uvicorn app.main:app --reload
 | GET | `/health` | Health check, and whether `GITHUB_TOKEN` is configured |
 
 ---
+
+## Performance
+
+RepoSherlock's own work is negligible: embedding a question takes ~9 ms and
+searching 149 chunks in Qdrant ~8 ms. Effectively all of the wait is the Gemini
+API call.
+
+That call's latency is highly variable on the free tier. The same one-token
+prompt, measured minutes apart with raw HTTP and none of this code involved:
+
+```
+1.16s   ...   28.43s   ...   1.21s   ...   30.36s
+```
+
+So a slow response is usually the API, not the app. What helps:
+
+- **Identical prompts are cached in memory** (`GEMINI_CACHE`, default on), so a
+  repeated question returns in ~0.04 s instead of waiting again. Clear it from
+  the Settings tab or `POST /cache/clear`.
+- **Model choice matters and changes.** `gemini-3.5-flash-lite` is the default;
+  when it is congested, `gemini-flash-lite-latest` or `gemini-3.6-flash` may be
+  faster. Switch with `GEMINI_MODEL` — no rebuild needed for a local run.
+- **Passing checks carry no model-written message**, which trims about a third
+  off the review output.
+
+What does *not* help: splitting the checklist into parallel per-category calls.
+Measured slower (62s vs 27s in the same window) because the concurrent requests
+are throttled.
 
 ## Notes
 

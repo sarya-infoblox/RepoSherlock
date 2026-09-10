@@ -294,10 +294,7 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
       "checks": [
         {{
           "id": "the id given in the checklist above",
-          "name": "the check name",
-          "category": "the category name",
           "status": "pass | fail | warning | needs_full_repo | not_applicable",
-          "severity": "critical | high | medium | low",
           "evidence": "specific line or pattern, or empty string",
           "message": "one line explanation"
         }}
@@ -309,7 +306,11 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     }}
 
     Include one entry in "checks" for every check in the checklist, using the
-    exact id given. Use the severity given in the checklist.
+    exact id given.
+
+    Do NOT repeat the check name, category or severity — the application fills
+    those in from its own configuration, so echoing them only makes the reply
+    longer and the review slower.
     """
 
     raw = ask_gemini(prompt, json_mode=True)

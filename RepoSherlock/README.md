@@ -233,6 +233,7 @@ uvicorn app.main:app --reload
 | POST | `/github/answer-question` | Answer a question issue from the docs; returns a GitHub-ready comment plus coverage |
 | POST | `/github/review-pr` | Fetch a PR and return its checklist review as a GitHub-ready comment |
 | POST | `/docs/upload` | Upload documentation (PDF, MD, TXT, LOG) |
+| DELETE | `/docs/document` | Remove a document: its chunks and its file |
 | POST | `/docs/ask` | Ask questions (RAG) |
 | GET | `/docs/status` | Indexed documents, unindexed files, vector DB health |
 | GET/POST | `/github/settings` | Read/toggle auto-publish; reports token state |

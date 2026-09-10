@@ -302,3 +302,18 @@ body {
     color: #6e7681;
     text-align: right;
 }
+
+/* ─── Document removal ──────────────────────────── */
+.doc-row .doc-remove {
+    color: #6e7681;
+    padding: 0 4px;
+    line-height: 1.2;
+    opacity: 0;
+    transition: opacity 0.15s, color 0.15s;
+}
+.doc-row:hover .doc-remove {
+    opacity: 1;
+}
+.doc-row .doc-remove:hover {
+    color: #f85149;
+}

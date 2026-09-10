@@ -311,14 +311,34 @@ function renderStructuredAnswer(a) {
 
 function renderRetrievedSources(sources) {
     if (!Array.isArray(sources) || !sources.length) return "";
+    // Top 2 only: five near-identical scores are noise, and the answer rests
+    // on the best couple.
     let html = '<div class="mt-3"><strong class="text-muted small">Retrieved from:</strong><br>';
-    sources.slice(0, 3).forEach(s => {
+    sources.slice(0, 2).forEach(s => {
         html += `<span class="source-chip">${escapeHTML(s.source)} <span class="score">${s.score}</span></span>`;
     });
-    if (sources.length > 3) {
-        html += `<span class="text-muted small ms-2">+${sources.length - 3} more</span>`;
+    if (sources.length > 2) {
+        html += `<span class="text-muted small ms-2">+${sources.length - 2} more</span>`;
     }
     return html + "</div>";
+}
+
+// Deletes the vectors and the file together; leaving either behind produces
+// a document that is listed but unsearchable, or searchable but invisible.
+async function removeDocument(source) {
+    if (!confirm(`Remove "${source}"?\n\nIts indexed chunks and the uploaded file are both deleted.`)) return;
+    try {
+        const response = await fetch(`${API}/docs/document`, {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source })
+        });
+        const data = await response.json();
+        if (!response.ok) { alert("Failed: " + (data.detail || response.status)); return; }
+        loadDocStatus();
+    } catch (e) {
+        alert("Error: " + e.message);
+    }
 }
 
 async function loadDocStatus() {
@@ -345,10 +365,14 @@ async function loadDocStatus() {
         if (indexed.length > 0) {
             html += '<ul class="list-unstyled mb-0">';
             indexed.forEach(d => {
-                html += '<li class="small">' +
-                        '<i class="bi bi-file-earmark-check text-success"></i> ' +
-                        `${escapeHTML(d.source)} ` +
-                        `<span class="text-muted">(${d.chunks} chunk${d.chunks === 1 ? "" : "s"})</span>` +
+                const safe = escapeHTML(d.source);
+                html += '<li class="small d-flex align-items-start gap-1 doc-row">' +
+                        '<i class="bi bi-file-earmark-check text-success mt-1"></i> ' +
+                        `<span class="flex-grow-1">${safe} ` +
+                        `<span class="text-muted">(${d.chunks} chunk${d.chunks === 1 ? "" : "s"})</span></span>` +
+                        `<button class="btn btn-sm doc-remove" title="Remove this document"` +
+                        ` onclick="removeDocument('${safe.replace(/'/g, "&#39;")}')">` +
+                        '<i class="bi bi-trash"></i></button>' +
                         '</li>';
             });
             html += '</ul>';
@@ -523,6 +547,19 @@ function renderStructuredReview(r) {
         html += `<span class="text-muted"> of ${r.checks.length}</span></p>`;
     }
 
+    // Critical issues and suggestions come first: the reader wants the verdict
+    // and what to do about it, not 23 mostly-passing rows to scroll past.
+    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
+        html += '<div class="critical-issues mb-4"><h3 class="check-category-title">Critical Issues</h3><ul class="mb-0">';
+        r.critical_issues.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
+        html += "</ul></div>";
+    }
+    if (Array.isArray(r.suggestions) && r.suggestions.length) {
+        html += '<div class="mb-4"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
+        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
+        html += "</ul></div>";
+    }
+
     // Group by category, preserving the order the server sent (config order).
     const groups = [];
     const index = {};
@@ -556,18 +593,6 @@ function renderStructuredReview(r) {
         });
         html += "</tbody></table></div>";
     });
-
-    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
-        html += '<div class="critical-issues mt-4"><h3 class="check-category-title">Critical Issues</h3><ul class="mb-0">';
-        r.critical_issues.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
-        html += "</ul></div>";
-    }
-
-    if (Array.isArray(r.suggestions) && r.suggestions.length) {
-        html += '<div class="mt-4"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
-        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
-        html += "</ul></div>";
-    }
 
     return html;
 }

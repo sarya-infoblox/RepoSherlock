@@ -155,3 +155,44 @@ def docs_status():
         "uploaded_files": files_on_disk,
         "vector_db": info,
     }
+
+class DeleteDocRequest(BaseModel):
+    source: str
+
+
+@router.delete("/document")
+def delete_document(req: DeleteDocRequest):
+    """
+    Remove a document: its chunks from Qdrant and its file from disk.
+
+    Both, deliberately. Dropping only the vectors leaves an orphan file that
+    /docs/status then reports as "on disk but not indexed" forever; dropping
+    only the file leaves chunks that still answer questions from a document
+    nobody can see.
+    """
+    safe_name = os.path.basename(req.source)
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid source name")
+
+    indexed = {entry["source"]: entry["chunks"] for entry in list_indexed_sources()}
+    file_path = os.path.join(UPLOAD_DIR, safe_name)
+    on_disk = os.path.exists(file_path)
+
+    if safe_name not in indexed and not on_disk:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No document named {safe_name} is indexed or on disk",
+        )
+
+    chunks_removed = indexed.get(safe_name, 0)
+    if chunks_removed:
+        delete_source(safe_name)
+    if on_disk:
+        os.remove(file_path)
+
+    return {
+        "source": safe_name,
+        "chunks_removed": chunks_removed,
+        "file_removed": on_disk,
+        "status": "deleted",
+    }

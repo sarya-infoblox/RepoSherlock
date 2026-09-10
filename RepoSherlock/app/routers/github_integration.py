@@ -384,7 +384,9 @@ def answer_question(req: IssueTextRequest):
     sources = [] if coverage == "not_covered" else (result.get("sources") or [])
     if sources:
         lines.append("**Sources:**")
-        for source in sources[:5]:
+        # Top 2 only: a list of five near-identical scores is noise,
+        # and the two best are what the answer actually rests on.
+        for source in sources[:2]:
             lines.append(
                 f"- {source.get('source')} (relevance: {source.get('score')})"
             )
@@ -465,6 +467,21 @@ def _review_to_comment(review: dict) -> tuple[str, dict]:
     if review.get("summary"):
         lines += [f"**Summary:** {review['summary']}", ""]
 
+    # Suggestions and critical issues lead, before the per-category tables:
+    # a reviewer wants the verdict and what to do about it, not to scroll
+    # through 23 rows of mostly-passing checks to find it.
+    for heading, key in (("Critical Issues", "critical_issues"),
+                         ("Suggestions", "suggestions")):
+        items = review.get(key) or []
+        if items:
+            lines += [f"### {heading}", ""] + [f"- {item}" for item in items] + [""]
+
+    if any(review.get(k) for k in ("critical_issues", "suggestions")):
+        lines += ["<details><summary>Full checklist</summary>", ""]
+        collapsed = True
+    else:
+        collapsed = False
+
     # Group by category, preserving the order the service sent (config order).
     grouped: list[tuple[str, list[dict]]] = []
     index: dict[str, int] = {}
@@ -488,11 +505,8 @@ def _review_to_comment(review: dict) -> tuple[str, dict]:
             lines.append(f"| {_escape_cell(check.get('name'))} | {icon} {label} | {detail} |")
         lines.append("")
 
-    for heading, key in (("Critical Issues", "critical_issues"),
-                         ("Suggestions", "suggestions")):
-        items = review.get(key) or []
-        if items:
-            lines += [f"### {heading}", ""] + [f"- {item}" for item in items] + [""]
+    if collapsed:
+        lines += ["</details>", ""]
 
     summary_bits = [
         f"{STATUS_DISPLAY[key][0]} {tally[key]} {STATUS_DISPLAY[key][1]}"

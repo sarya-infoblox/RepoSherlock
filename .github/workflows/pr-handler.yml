@@ -241,6 +241,100 @@ jobs:
               console.log('Could not assign Copilot as reviewer:', error.message);
             }
 
+      # ─── RepoSherlock review — runs alongside Copilot ───
+      #
+      # Independent of Copilot on purpose: Copilot reviews the code, this
+      # reports the configured checklist. Every step below is best-effort, so
+      # a RepoSherlock failure costs neither the Copilot review nor the
+      # labelling and notification that follow.
+      #
+      # A composite action rather than reposherlock-setup.yml: a called
+      # workflow runs in its own job on its own runner, so the service it
+      # starts would be gone before the next step could reach localhost:8000.
+      - name: Start RepoSherlock
+        id: reposherlock
+        continue-on-error: true
+        uses: ./.github/actions/reposherlock
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          docs_path: RepoSherlock/docs
+          github_token: ${{ github.token }}
+
+      - name: Run RepoSherlock review
+        id: sherlock_review
+        if: steps.reposherlock.outcome == 'success'
+        continue-on-error: true
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          jq -n --arg u "$PR_URL" '{url: $u}' > /tmp/pr_review_req.json
+
+          # 120s: a PR review fetches the diff and runs a 23-check pass, so it
+          # takes longer than a question answer. Past that, skip rather than
+          # hold the job open.
+          if ! curl -fsS --max-time 120 -X POST http://localhost:8000/github/review-pr \
+               -H 'Content-Type: application/json' -d @/tmp/pr_review_req.json \
+               > /tmp/pr_review.json; then
+            echo "::warning::RepoSherlock review did not complete within 120s"
+            exit 1
+          fi
+
+          overall=$(jq -r '.overall_result // ""' /tmp/pr_review.json)
+          fails=$(jq -r '.checks_summary.fail // 0' /tmp/pr_review.json)
+          echo "overall_result=${overall}" >> "$GITHUB_OUTPUT"
+          echo "fail_count=${fails}" >> "$GITHUB_OUTPUT"
+          {
+            echo "comment_body<<REPOSHERLOCK_EOF"
+            jq -r '.comment_body' /tmp/pr_review.json
+            echo "REPOSHERLOCK_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "review complete: ${overall}, ${fails} failing check(s)"
+
+      - name: Post RepoSherlock review
+        if: steps.sherlock_review.outcome == 'success'
+        uses: actions/github-script@v7
+        env:
+          COMMENT_BODY: ${{ steps.sherlock_review.outputs.comment_body }}
+          OVERALL: ${{ steps.sherlock_review.outputs.overall_result }}
+          FAIL_COUNT: ${{ steps.sherlock_review.outputs.fail_count }}
+        with:
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            await github.rest.issues.createComment({
+              owner, repo, issue_number, body: process.env.COMMENT_BODY
+            });
+
+            // Same create-if-missing pattern as the rest of this workflow.
+            const labels = [{ name: 'sherlock-reviewed', color: '5319e7',
+                              description: 'Reviewed by RepoSherlock' }];
+            if (Number(process.env.FAIL_COUNT || 0) > 0) {
+              labels.push({ name: 'sherlock-findings', color: 'b60205',
+                            description: 'RepoSherlock found failing checks' });
+            }
+            for (const def of labels) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name: def.name });
+              } catch {
+                await github.rest.issues.createLabel({ owner, repo, ...def });
+              }
+            }
+            await github.rest.issues.addLabels({
+              owner, repo, issue_number, labels: labels.map(l => l.name)
+            });
+
+            core.info(`posted RepoSherlock review: ${process.env.OVERALL}, ` +
+                      `${process.env.FAIL_COUNT} failing check(s)`);
+
+      - name: Stop RepoSherlock
+        if: always()
+        working-directory: ./RepoSherlock
+        run: docker compose -f docker-compose.ci.yml down -v || true
+
       # ─── Step 4: Get PR stats for summary ───
       - name: Get PR details
         id: pr-details

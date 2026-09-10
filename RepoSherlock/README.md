@@ -219,6 +219,7 @@ uvicorn app.main:app --reload
 | POST | `/github/post-back` | Publish report to GitHub (requires `GITHUB_TOKEN`) |
 | POST | `/github/triage` | Classify an issue as question / bug / enhancement |
 | POST | `/github/answer-question` | Answer a question issue from the docs; returns a GitHub-ready comment plus coverage |
+| POST | `/github/review-pr` | Fetch a PR and return its checklist review as a GitHub-ready comment |
 | POST | `/docs/upload` | Upload documentation (PDF, MD, TXT, LOG) |
 | POST | `/docs/ask` | Ask questions (RAG) |
 | GET | `/docs/status` | Indexed documents, unindexed files, vector DB health |

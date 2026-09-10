@@ -134,6 +134,24 @@ and, with Copilot enabled, assigned.
 
 ---
 
+## What a pull request gets
+
+With both enabled, a PR receives **two independent reviews**:
+
+| Reviewer | Sees | Reports |
+|----------|------|---------|
+| Copilot | The repository | General code quality |
+| RepoSherlock | The diff only | Every check in `RepoSherlock/app/config/pr_checklist.yml`, grouped by category, with a pass/fail/needs-full-repo verdict each |
+
+They do not depend on each other. Disable Copilot and you still get the
+checklist; if RepoSherlock cannot start, Copilot's review and all the existing
+labelling and notification still happen.
+
+Labels added: `sherlock-reviewed`, plus `sherlock-findings` when any check
+fails.
+
+---
+
 ## Troubleshooting
 
 **Workflows do not appear in the Actions tab**

@@ -31,7 +31,7 @@ failing.
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | `issue-handler.yml` | issue opened | Triages as bug / enhancement / question, labels, replies to questions, assigns Copilot to code issues |
-| `pr-handler.yml` | PR opened or updated | Detects external contributors, labels, requests Copilot review, notifies maintainers |
+| `pr-handler.yml` | PR opened or updated | Detects external contributors, labels, requests Copilot review, posts a RepoSherlock checklist review, notifies maintainers |
 | `backlog-sweep.yml` | weekdays 08:00 UTC | Triages anything missed, pings stale items, emails a summary |
 | `test-automation.yml` | manual | Creates test issues and PRs so you can exercise every path on your own repo |
 | `reposherlock-setup.yml` | called by others | Builds and starts RepoSherlock on the runner and indexes `RepoSherlock/docs/` |

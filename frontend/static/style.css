@@ -278,3 +278,19 @@ body {
     color: #f85149;
     border-bottom-color: rgba(248, 81, 73, 0.35);
 }
+
+/* ─── Structured investigation ──────────────────── */
+.result-panel .check-category p,
+.result-panel .check-category li {
+    color: #c9d1d9;
+}
+.fix-steps {
+    padding-left: 22px;
+}
+.fix-steps li {
+    margin-bottom: 8px;
+}
+.fix-steps li::marker {
+    color: #ffc107;
+    font-weight: 600;
+}

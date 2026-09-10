@@ -55,44 +55,91 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
     """
     Takes a GitHub issue and returns an investigation report.
     This powers Feature 1 — Issue Investigator.
+
+    Reports evidence strength rather than a confidence percentage. A number
+    like "85%" invites false precision: it reads as a calibrated probability
+    when it is really a guess about how much the supplied logs support the
+    conclusion. Three named levels say the same thing honestly.
     """
     prompt = f"""
     You are RepoSherlock — an expert AI engineering investigator.
-    
-    Analyse the following GitHub issue and provide a structured investigation report.
-    
+
+    Analyse the following GitHub issue and produce an investigation report.
+
     ISSUE TITLE: {title}
-    
+
     ISSUE DESCRIPTION: {description}
-    
+
     LOGS / STACKTRACE:
     {logs if logs else "No logs provided"}
-    
-    Respond in this exact format:
-    
-    ## Root Cause
-    [Your analysis of what is causing this issue]
-    
-    ## Confidence Score
-    [A percentage like 85% with a one line reason]
-    
-    ## Evidence
-    [Bullet points of what in the logs/description supports your conclusion]
-    
-    ## Suggested Fix
-    [Step by step fix, be specific]
-    
-    ## Prevention
-    [How to prevent this in future]
+
+    ═══════════════════════════════════════════════
+    EVIDENCE STRENGTH — choose one, by these rules
+    ═══════════════════════════════════════════════
+
+    strong    Logs, stacktrace and description all point to the same root
+              cause. The conclusion is supported by direct evidence in the
+              data provided.
+    moderate  The description plus some supporting data point to the cause,
+              but the logs are incomplete or only partly corroborate it.
+    weak      Inference only. There is no direct evidence in the provided
+              data; the conclusion rests on general knowledge of such systems.
+
+    Judge only what you were given. If no logs were provided, the strength
+    cannot be "strong".
+
+    ═══════════════════════════════════════════════
+    RESPONSE FORMAT
+    ═══════════════════════════════════════════════
+
+    Return ONLY a JSON object. No markdown, no backticks, no preamble.
+
+    {{
+      "root_cause": "detailed analysis of what is causing this issue",
+      "evidence_strength": "strong | moderate | weak",
+      "evidence_reason": "one line on why this strength level",
+      "evidence": ["what in the logs or description supports the conclusion"],
+      "suggested_fix": ["step 1", "step 2"],
+      "prevention": ["how to stop this recurring"]
+    }}
+
+    "evidence", "suggested_fix" and "prevention" must each be an array of
+    strings. "suggested_fix" should read as ordered, specific steps.
     """
-    
-    result = ask_gemini(prompt)
-    
+
+    raw = ask_gemini(prompt, json_mode=True)
+    parsed = _parse_review_json(raw)
+
+    if parsed is None:
+        # Backward-compatible shape: the UI renders a string as markdown.
+        return {
+            "title": title,
+            "report": raw,
+            "status": "investigated",
+            "format": "markdown",
+        }
+
+    # Coerce the list fields: a single string here would render as one
+    # character per bullet in the frontend.
+    for field in ("evidence", "suggested_fix", "prevention"):
+        value = parsed.get(field)
+        if isinstance(value, str):
+            parsed[field] = [value] if value.strip() else []
+        elif not isinstance(value, list):
+            parsed[field] = []
+        else:
+            parsed[field] = [str(v) for v in value if str(v).strip()]
+
+    if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
+        parsed["evidence_strength"] = "weak"
+
     return {
         "title": title,
-        "report": result,
-        "status": "investigated"
+        "report": parsed,
+        "status": "investigated",
+        "format": "json",
     }
+
 
 # Caps what reaches the model; both fetched and hand-pasted diffs pass here.
 MAX_DIFF_CHARS = int(os.getenv("PR_MAX_DIFF_CHARS", "15000"))

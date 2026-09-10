@@ -15,7 +15,21 @@ toggle picks the form. The publish button is labelled for whichever type came
 back, so a review can never be posted to an issue thread by mistake.
 
 ### 🐛 Issue Investigator
-Paste a GitHub issue URL or describe a problem manually. RepoSherlock analyses logs, stacktraces, and context to produce a structured investigation report with root cause, confidence score, evidence, and suggested fixes.
+Paste a GitHub issue URL or describe a problem manually. RepoSherlock analyses
+logs, stacktraces and context and returns structured JSON: root cause,
+evidence, suggested fix steps and prevention measures.
+
+Reports **evidence strength**, not a confidence percentage — a figure like
+"85%" reads as a calibrated probability when it is really a guess about how
+well the supplied data supports the conclusion.
+
+| Strength | Meaning |
+|----------|---------|
+| `strong` | Logs, stacktrace and description all point to the same cause |
+| `moderate` | Description plus partial supporting data; logs incomplete |
+| `weak` | Inference only — no direct evidence in what was provided |
+
+With no logs supplied the strength cannot be `strong`.
 
 ### 📝 PR Analyser
 Paste a GitHub PR URL or provide a diff manually. Every check in

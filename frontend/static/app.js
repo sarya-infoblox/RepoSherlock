@@ -503,6 +503,62 @@ function structuredReviewToMarkdown(r) {
     return lines.join("\n");
 }
 
+
+// ═══════════════════════════════════════════════════════
+// Structured issue investigation rendering
+// ═══════════════════════════════════════════════════════
+
+function isStructuredInvestigation(report) {
+    return report && typeof report === "object" && typeof report.root_cause === "string";
+}
+
+function renderStructuredInvestigation(r) {
+    const strength = STRENGTH_META[r.evidence_strength] ||
+                     ["bg-secondary", `Evidence: ${r.evidence_strength || "unknown"}`];
+
+    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-3">';
+    html += `<span class="badge ${strength[0]} fs-6">${escapeHTML(strength[1])}</span>`;
+    html += "</div>";
+
+    if (r.evidence_reason) {
+        html += `<p class="text-muted small mb-4">${escapeHTML(r.evidence_reason)}</p>`;
+    }
+
+    html += '<div class="check-category"><h3 class="check-category-title">Root Cause</h3>';
+    html += `<p class="mb-0">${escapeHTML(r.root_cause || "")}</p></div>`;
+
+    const list = (title, items, ordered) => {
+        if (!Array.isArray(items) || !items.length) return "";
+        let out = `<div class="check-category"><h3 class="check-category-title">${escapeHTML(title)}</h3>`;
+        out += ordered ? '<ol class="fix-steps mb-0">' : '<ul class="mb-0">';
+        items.forEach(i => { out += `<li>${escapeHTML(i)}</li>`; });
+        out += ordered ? "</ol>" : "</ul>";
+        return out + "</div>";
+    };
+
+    html += list("Evidence", r.evidence, false);
+    html += list("Suggested Fix", r.suggested_fix, true);
+    html += list("Prevention", r.prevention, false);
+    return html;
+}
+
+// GitHub post-back takes markdown, so flatten before publishing.
+function structuredInvestigationToMarkdown(r) {
+    const lines = ["## Root Cause", "", r.root_cause || "", ""];
+    lines.push("## Evidence Strength", "",
+               `${r.evidence_strength || "unknown"} — ${r.evidence_reason || ""}`, "");
+    const section = (title, items, ordered) => {
+        if (!Array.isArray(items) || !items.length) return;
+        lines.push(`## ${title}`, "");
+        items.forEach((i, n) => lines.push(ordered ? `${n + 1}. ${i}` : `- ${i}`));
+        lines.push("");
+    };
+    section("Evidence", r.evidence, false);
+    section("Suggested Fix", r.suggested_fix, true);
+    section("Prevention", r.prevention, false);
+    return lines.join("\n");
+}
+
 // ═══════════════════════════════════════════════════════
 // Shared helpers
 // ═══════════════════════════════════════════════════════
@@ -539,12 +595,17 @@ function showResult(section, markdown) {
 // lastReport as markdown so publishing to GitHub works for both shapes.
 function renderReview(section, payload) {
     hideLoading(section);
+    const target = document.getElementById(`${section}-result`);
+
     if (isStructuredReview(payload)) {
         lastReport = structuredReviewToMarkdown(payload);
-        document.getElementById(`${section}-result`).innerHTML = renderStructuredReview(payload);
+        target.innerHTML = renderStructuredReview(payload);
+    } else if (isStructuredInvestigation(payload)) {
+        lastReport = structuredInvestigationToMarkdown(payload);
+        target.innerHTML = renderStructuredInvestigation(payload);
     } else {
         lastReport = payload;
-        document.getElementById(`${section}-result`).innerHTML = renderMarkdown(payload);
+        target.innerHTML = renderMarkdown(payload);
     }
 }
 

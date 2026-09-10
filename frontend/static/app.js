@@ -91,6 +91,7 @@ async function investigateFromURL() {
         kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
     showLoading("inv");
     clearResult("inv");
+    const startedAt = Date.now();
 
     try {
         const response = await fetch(`${API}/github/investigate`, {
@@ -114,6 +115,7 @@ async function investigateFromURL() {
         }
 
         renderReview("inv", payload);
+        appendElapsed("inv", startedAt);
         showPublish(lastKind);
         showAutoPostNotice(data);
     } catch (e) {
@@ -132,6 +134,7 @@ async function investigateManual() {
         kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
     showLoading("inv");
     clearResult("inv");
+    const startedAt = Date.now();
 
     const endpoint = kind === "pr" ? "/analyse/pr" : "/investigate/issue";
     const payload = kind === "pr"
@@ -159,6 +162,7 @@ async function investigateManual() {
         lastKind = kind;
         lastURL = "";   // manual input has no thread to publish to
         renderReview("inv", kind === "pr" ? data.review : data.report);
+        appendElapsed("inv", startedAt);
         showPublish(kind);
     } catch (e) {
         showError("inv", e.message);
@@ -246,6 +250,7 @@ async function askDocs() {
 
     showLoading("docs");
     clearResult("docs");
+    const startedAt = Date.now();
 
     try {
         const response = await fetch(`${API}/docs/ask`, {
@@ -267,6 +272,7 @@ async function askDocs() {
 
         document.getElementById("docs-result").innerHTML = html;
         hideLoading("docs");
+        appendElapsed("docs", startedAt);
 
     } catch (e) {
         showError("docs", e.message);
@@ -701,6 +707,18 @@ function renderMarkdown(markdown) {
     const doc = new DOMParser().parseFromString(html, "text/html");
     sanitizeNode(doc.body);
     return doc.body.innerHTML;
+}
+
+// Measures what the user actually waited for: click through to rendered
+// output, not just the network call.
+function appendElapsed(section, startedAt) {
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const target = document.getElementById(`${section}-result`);
+    if (!target) return;
+    target.insertAdjacentHTML(
+        "beforeend",
+        `<div class="elapsed-time">Completed in ${seconds}s</div>`
+    );
 }
 
 function showLoading(section) {

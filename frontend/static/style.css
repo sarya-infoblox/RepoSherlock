@@ -294,3 +294,11 @@ body {
     color: #ffc107;
     font-weight: 600;
 }
+
+/* ─── Elapsed time ──────────────────────────────── */
+.elapsed-time {
+    margin-top: 12px;
+    font-size: 0.76rem;
+    color: #6e7681;
+    text-align: right;
+}

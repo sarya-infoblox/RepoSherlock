@@ -454,13 +454,24 @@ def ask_docs(question: str) -> dict:
     Judge how well the documentation covers the question:
 
     fully_covered      the documentation answers the question
-    partially_covered  the documentation is about this subject but does not
-                       answer this specific question. Do NOT say you found
-                       nothing. Say what the documentation DOES cover, then
-                       state plainly what is missing. For example: "The
-                       documentation explains how to create a DNS A record via
-                       the WAPI using curl and JSON, but it contains no
-                       information about doing this with Terraform."
+    partially_covered  the documentation covers this subject area but does
+                       not contain enough detail to fully answer the question.
+                       Do NOT say you found nothing. Structure the answer as:
+
+                       **What the documentation establishes:**
+                       - [specific facts the docs DO contain about this topic]
+
+                       **What is missing from the documentation:**
+                       - [the specific details needed but not found]
+
+                       **What additional documentation would help:**
+                       - [what source or document would fill the gap]
+
+                       Be specific about what you found. "The documentation
+                       describes record:a with the fields name and ipv4addr,
+                       but contains no record:aaaa object and no ipv6addr
+                       field" is far more useful than "the documentation lacks
+                       specific examples".
     not_covered        the documentation is unrelated to the question
 
     Never describe a partially covered question as not covered. Finding

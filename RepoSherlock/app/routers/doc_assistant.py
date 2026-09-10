@@ -75,6 +75,16 @@ def upload_document(file: UploadFile = File(...)):
     # Chunk it
     chunks = chunk_text(text)
 
+    # Count what is already indexed under this name before removing it, so a
+    # re-upload can report the change. Chunk counts move when the chunking
+    # parameters change, and without this the only sign is a different number
+    # with nothing to compare it to.
+    previous_count = next(
+        (entry["chunks"] for entry in list_indexed_sources()
+         if entry["source"] == safe_name),
+        0,
+    )
+
     # Drop any earlier copy of this file before re-indexing, so a repeat
     # upload replaces its chunks instead of duplicating them.
     delete_source(safe_name)
@@ -82,12 +92,19 @@ def upload_document(file: UploadFile = File(...)):
     # Store in vector DB
     stored_count = store_chunks(chunks, source_filename=safe_name)
 
-    return {
+    response = {
         "filename": safe_name,
         "chunks_created": stored_count,
         "total_words": len(text.split()),
-        "status": "uploaded and indexed"
+        "status": "uploaded and indexed",
     }
+    if previous_count:
+        response["note"] = (
+            f"Re-indexed with updated chunking "
+            f"(was: {previous_count} chunks, now: {stored_count} chunks)"
+        )
+        response["previous_chunks"] = previous_count
+    return response
 
 
 @router.post("/ask")

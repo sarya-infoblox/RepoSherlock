@@ -54,6 +54,18 @@ Statuses: `pass` · `fail` · `warning` · `needs_full_repo` · `not_applicable`
 ### 📚 Doc Assistant (RAG)
 Upload your documentation (PDF, Markdown, text files). Ask questions in natural language. RepoSherlock finds the most relevant sections and answers grounded in your actual docs — no hallucination.
 
+Documents are chunked at 150 words on paragraph boundaries (`chunk_text` in
+`document_service.py`). Larger chunks average away the detail: at 500 words a
+whole reference page became one embedding, and questions the document
+genuinely answered scored below the relevance floor. Chunk size is a
+retrieval-quality knob, not a constant — measure before changing it, because
+smaller is not uniformly better (broad questions can match a wide passage
+better than a narrow one).
+
+**Re-chunking requires re-uploading.** Existing vectors keep whatever size
+they were built with; the upload response reports the change, e.g.
+`Re-indexed with updated chunking (was: 22 chunks, now: 82 chunks)`.
+
 Answers report coverage and evidence strength, and cite **only** the documents
 Qdrant actually retrieved — the model is never asked for a source list, because
 a model-authored citation can name a document that was never retrieved and

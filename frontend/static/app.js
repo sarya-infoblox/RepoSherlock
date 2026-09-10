@@ -649,11 +649,6 @@ function clearResult(section) {
     document.getElementById(`${section}-result`).innerHTML = "";
 }
 
-function showResult(section, markdown) {
-    hideLoading(section);
-    document.getElementById(`${section}-result`).innerHTML = renderMarkdown(markdown);
-}
-
 // Accepts either the structured JSON review or a markdown string, and keeps
 // lastReport as markdown so publishing to GitHub works for both shapes.
 function renderReview(section, payload) {

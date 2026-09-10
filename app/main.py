@@ -1,3 +1,6 @@
+import hashlib
+import pathlib
+
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,6 +24,28 @@ app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
 # HTML templates
 templates = Jinja2Templates(directory="frontend/templates")
 
+STATIC_DIR = pathlib.Path("frontend/static")
+
+
+def _asset_version() -> str:
+    """
+    Fingerprint of the static assets, appended to their URLs.
+
+    Without it the browser keeps serving a cached app.js against a freshly
+    rebuilt backend. That combination is quietly wrong rather than broken:
+    an older app.js had no branch for structured JSON, so a report object
+    fell through to the markdown renderer and displayed "[object Object]".
+    """
+    # Hash the contents, not the mtimes: COPY resets mtimes on every image
+    # build, so an mtime-based version would change the URL on rebuilds where
+    # the assets are byte-identical, discarding a valid cache for nothing.
+    digest = hashlib.sha256()
+    for name in sorted(("app.js", "style.css")):
+        path = STATIC_DIR / name
+        if path.exists():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
 # Register API routers
 app.include_router(investigator.router)
 app.include_router(pr_analyser.router)
@@ -33,7 +58,9 @@ async def home(request: Request):
     # Starlette >= 0.29 takes request as the first argument; the older
     # TemplateResponse("name", {"request": request}) form now reads the dict
     # as the template name and fails with "unhashable type: 'dict'".
-    return templates.TemplateResponse(request, "index.html")
+    return templates.TemplateResponse(
+        request, "index.html", {"asset_version": _asset_version()}
+    )
 
 
 @app.get("/health")

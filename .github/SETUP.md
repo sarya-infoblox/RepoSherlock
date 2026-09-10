@@ -102,8 +102,14 @@ that answers questions from your documentation.
 ## Step 5 — Add your documentation
 
 Put documents in `RepoSherlock/docs/`. Every `.pdf`, `.md`, `.txt` and `.log`
-file there is uploaded and indexed when `reposherlock-setup` runs, so the Doc
-Assistant can answer from them. `README.md` is skipped.
+file there is uploaded and indexed when RepoSherlock starts in a workflow, so
+question issues can be answered from them. `README.md` is skipped.
+
+**This folder ships empty, and that matters.** With nothing indexed, every
+question issue comes back `not_covered` and gets escalated to a maintainer —
+the automation works, but it never answers anything. Add at least one document
+before expecting answers. `RepoSherlock/demo/sample_wapi_doc.md` is a usable
+example to try it with.
 
 ---
 
@@ -114,7 +120,15 @@ workflow* → pick a scenario. It creates a labelled test issue or PR and you ca
 watch the other workflows react.
 
 **For real:** open an issue titled *"How do I configure the API client?"* — the
-issue handler should label it `question`, reply, and close it. Then open one
+issue handler labels it `question`, starts RepoSherlock, asks it the question,
+and then routes on how well your documentation covered it:
+
+| Coverage | What happens |
+|----------|--------------|
+| Fully covered | Answer posted, labelled `ai-answered`, closed as **completed** |
+| Partially covered | Answer posted (it states what is missing), labelled `partial-answer` + `needs-review`, left **open**, maintainers @mentioned |
+| Not covered | Escalation comment, labelled `needs-human`, left **open**, maintainers @mentioned |
+| RepoSherlock unreachable | The old generic documentation-links reply, labelled `fallback-reply` | Then open one
 titled *"Crash: ConnectionError in DNS lookup"* — it should be labelled `bug`
 and, with Copilot enabled, assigned.
 

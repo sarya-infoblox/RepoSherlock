@@ -531,3 +531,72 @@ def ask_docs(question: str) -> dict:
         "status": COVERAGE_TO_STATUS[coverage],
         "format": "json",
     }
+
+TRIAGE_CATEGORIES = ("question", "bug", "enhancement")
+
+
+def triage_issue(title: str, body: str) -> dict:
+    """
+    Classify an issue as question / bug / enhancement.
+
+    An alternative to the workflows' keyword scoring, which is easy to fool:
+    its bug list contains generic words like "issue" and "problem" that appear
+    in almost every report, a question mark in the title outweighs a
+    stacktrace, and anything unmatched defaults to bug.
+
+    Optional by design — a caller that cannot reach this endpoint should fall
+    back to keyword triage rather than fail.
+    """
+    prompt = f"""
+    You are RepoSherlock — an engineering triage assistant.
+
+    Classify the GitHub issue below into exactly one category:
+
+    question     the author wants to know how to do something, or wants an
+                 explanation. Nothing is broken.
+    bug          something behaves incorrectly: an error, a crash, a wrong
+                 result, a regression.
+    enhancement  a request for behaviour that does not exist yet.
+
+    Judge what the author wants, not the words they happened to use. A title
+    ending in "?" can still be a bug report, and a report containing the word
+    "issue" is not automatically a bug.
+
+    ISSUE TITLE: {title}
+
+    ISSUE BODY: {body if body else "(empty)"}
+
+    Return ONLY a JSON object. No backticks, no preamble.
+
+    {{
+      "category": "question | bug | enhancement",
+      "evidence": "one line quoting or describing what decided it",
+      "evidence_strength": "strong | moderate | weak"
+    }}
+
+    evidence_strength describes how clear-cut the classification is:
+    strong when the issue plainly states what it wants, weak when the text is
+    too short or ambiguous to be sure.
+    """
+
+    raw = ask_gemini(prompt, json_mode=True)
+    parsed = _parse_review_json(raw)
+
+    if parsed is None:
+        # Caller decides what to do; "weak" signals the classification is not
+        # trustworthy rather than pretending to a category.
+        return {
+            "category": "bug",
+            "evidence": "Could not parse the model response; defaulted to bug.",
+            "evidence_strength": "weak",
+            "format": "fallback",
+        }
+
+    if parsed.get("category") not in TRIAGE_CATEGORIES:
+        parsed["category"] = "bug"
+        parsed["evidence_strength"] = "weak"
+    if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
+        parsed["evidence_strength"] = "weak"
+    parsed["evidence"] = str(parsed.get("evidence") or "")
+    parsed["format"] = "json"
+    return parsed

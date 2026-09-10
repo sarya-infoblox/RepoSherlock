@@ -252,19 +252,189 @@ jobs:
               labels: [label.name, 'ai-triaged']
             });
 
-  # ─── Job 2: Handle Questions ───
+  # ─── Job 2: Handle Questions — answered from your own documentation ───
+  #
+  # Runs RepoSherlock on this runner, asks it the question, and acts on how
+  # well the documentation actually covered it. The old behaviour — a canned
+  # list of documentation links, then close as "not_planned" — is kept as the
+  # fallback for when RepoSherlock cannot be reached.
   handle-question:
     needs: [triage-and-route, load-config]
     if: needs.triage-and-route.outputs.is_question == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Auto-reply to question
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # A composite action, not the reusable workflow: a called workflow runs
+      # in its own job on its own runner, so the service it starts would be
+      # gone before the next step could reach it.
+      - name: Start RepoSherlock
+        id: reposherlock
+        continue-on-error: true
+        uses: ./.github/actions/reposherlock
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          docs_path: RepoSherlock/docs
+          github_token: ${{ github.token }}
+
+      - name: Ask RepoSherlock
+        id: ask
+        if: steps.reposherlock.outcome == 'success'
+        continue-on-error: true
+        env:
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          # Title and body go via the environment, not string interpolation:
+          # issue text is attacker-controlled and would otherwise be able to
+          # break out of the shell command.
+          jq -n --arg t "$ISSUE_TITLE" --arg b "${ISSUE_BODY:-}" \
+            '{title: $t, body: $b}' > /tmp/question.json
+
+          # 60s ceiling: a question that takes longer is not worth blocking
+          # the run for — the fallback reply is better than a stalled job.
+          if ! curl -fsS --max-time 60 -X POST http://localhost:8000/github/answer-question \
+               -H 'Content-Type: application/json' -d @/tmp/question.json \
+               > /tmp/answer.json; then
+            echo "::warning::RepoSherlock did not answer within 60s"
+            exit 1
+          fi
+
+          coverage=$(jq -r '.coverage' /tmp/answer.json)
+          strength=$(jq -r '.evidence_strength' /tmp/answer.json)
+          echo "coverage=${coverage}" >> "$GITHUB_OUTPUT"
+          echo "evidence_strength=${strength}" >> "$GITHUB_OUTPUT"
+          # Multi-line output needs a delimiter; the body is markdown.
+          {
+            echo "comment_body<<REPOSHERLOCK_EOF"
+            jq -r '.comment_body' /tmp/answer.json
+            echo "REPOSHERLOCK_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "answered coverage=${coverage} strength=${strength}"
+
+      # ─── Act on coverage ───
+      - name: Post answer and route the issue
+        if: steps.ask.outcome == 'success'
+        uses: actions/github-script@v7
+        env:
+          COVERAGE: ${{ steps.ask.outputs.coverage }}
+          COMMENT_BODY: ${{ steps.ask.outputs.comment_body }}
+          DOCS_INDEXED: ${{ steps.reposherlock.outputs.documents_indexed }}
+        with:
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
+          script: |
+            const fs = require('fs');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue_number = context.issue.number;
+            const coverage = process.env.COVERAGE;
+            const body = process.env.COMMENT_BODY;
+
+            // Same create-if-missing pattern the rest of this workflow uses.
+            const COLOURS = {
+              'ai-answered': '0e8a16', 'question': 'd876e3',
+              'partial-answer': 'fbca04', 'needs-review': 'e4e669',
+              'needs-human': 'd93f0b', 'fallback-reply': 'cccccc'
+            };
+            async function ensureLabels(names) {
+              for (const name of names) {
+                try {
+                  await github.rest.issues.getLabel({ owner, repo, name });
+                } catch {
+                  await github.rest.issues.createLabel({
+                    owner, repo, name, color: COLOURS[name] || '0e8a16'
+                  });
+                }
+              }
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: names });
+            }
+
+            async function maintainers() {
+              try {
+                const yaml = fs.readFileSync('.github/maintainers.yml', 'utf8');
+                const found = [...yaml.matchAll(/- github:\s*(\S+)/g)].map(m => m[1]);
+                if (found.length) return found;
+              } catch { /* fall through to the API */ }
+              try {
+                const collabs = await github.rest.repos.listCollaborators({
+                  owner, repo, permission: 'push'
+                });
+                return collabs.data.filter(c => !c.login.includes('[bot]')).map(c => c.login);
+              } catch { return [owner]; }
+            }
+
+            if (coverage === 'fully_covered') {
+              // The documentation answered it, so closing is honest here —
+              // and "completed", not "not_planned": the question was resolved.
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              await ensureLabels(['question', 'ai-answered']);
+              await github.rest.issues.update({
+                owner, repo, issue_number,
+                state: 'closed', state_reason: 'completed'
+              });
+              core.info('fully covered: answered and closed');
+
+            } else if (coverage === 'partially_covered') {
+              // The answer already states what is missing, so it is worth
+              // posting — but a partial answer must not close the issue.
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              await ensureLabels(['question', 'partial-answer', 'needs-review']);
+              const mentions = (await maintainers()).map(m => `@${m}`).join(' ');
+              await github.rest.issues.createComment({
+                owner, repo, issue_number,
+                body: [
+                  '⚠️ **Partial answer — maintainer input needed**',
+                  '',
+                  'The documentation covers this subject but does not answer this',
+                  'specific question. The gap is described in the answer above.',
+                  '',
+                  `${mentions} — could you fill in the missing part?`,
+                  '',
+                  '---',
+                  '*🤖 RepoSherlock automation*'
+                ].join('\n')
+              });
+              core.info('partially covered: answered, left open, maintainers notified');
+
+            } else {
+              // Nothing relevant was retrieved. Posting the "not covered"
+              // report would just be noise, so say something useful instead.
+              await ensureLabels(['question', 'needs-human']);
+              const mentions = (await maintainers()).map(m => `@${m}`).join(' ');
+              const indexed = process.env.DOCS_INDEXED || '0';
+              await github.rest.issues.createComment({
+                owner, repo, issue_number,
+                body: [
+                  `👋 Hi @${context.payload.issue.user.login},`,
+                  '',
+                  'Thanks for the question. Our indexed documentation does not cover',
+                  'this, so it needs a human — a maintainer will follow up.',
+                  '',
+                  `${mentions}`,
+                  '',
+                  `<sub>RepoSherlock searched ${indexed} indexed document(s) and found nothing relevant.</sub>`,
+                  '',
+                  '---',
+                  '*🤖 RepoSherlock automation*'
+                ].join('\n')
+              });
+              core.info('not covered: escalated to maintainers, issue left open');
+            }
+
+      # ─── Fallback: RepoSherlock unreachable ───
+      # The original behaviour, unchanged except for the label that records
+      # why it was used.
+      - name: Fallback reply
+        if: steps.reposherlock.outcome != 'success' || steps.ask.outcome != 'success'
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
-            const issueTitle = context.payload.issue.title;
-            const issueBody = context.payload.issue.body || '';
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue_number = context.issue.number;
 
             const reply = [
               `👋 Hi @${context.payload.issue.user.login},`,
@@ -282,25 +452,29 @@ jobs:
               '*🤖 Replied using AI — this issue was automatically triaged and responded to.*'
             ].join('\n');
 
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: reply
+            await github.rest.issues.createComment({ owner, repo, issue_number, body: reply });
+
+            for (const [name, color] of [['question', 'd876e3'], ['fallback-reply', 'cccccc']]) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name });
+              } catch {
+                await github.rest.issues.createLabel({ owner, repo, name, color });
+              }
+            }
+            await github.rest.issues.addLabels({
+              owner, repo, issue_number, labels: ['question', 'fallback-reply']
             });
 
-      - name: Close question issue
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.COPILOT_PAT || github.token }}
-          script: |
             await github.rest.issues.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              state: 'closed',
-              state_reason: 'not_planned'
+              owner, repo, issue_number,
+              state: 'closed', state_reason: 'not_planned'
             });
+            core.warning('RepoSherlock unreachable; posted the generic fallback reply');
+
+      - name: Stop RepoSherlock
+        if: always()
+        working-directory: ./RepoSherlock
+        run: docker compose -f docker-compose.ci.yml down -v || true
 
   # ─── Job 3: Handle Bugs & Enhancements → Assign Copilot ───
   handle-code-issue:

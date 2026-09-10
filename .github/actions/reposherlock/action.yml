@@ -1,0 +1,105 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock — start on the runner (composite action)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#
+# Why this exists alongside reposherlock-setup.yml:
+#
+#   A reusable *workflow* runs as its own job on its own runner, so a service
+#   it starts is destroyed when that job finishes — a later job cannot curl
+#   localhost:8000. A composite *action* runs inside the caller's job, so the
+#   steps that follow it can reach the service.
+#
+#   Use this when a job needs to query RepoSherlock. Use
+#   reposherlock-setup.yml when a job's whole purpose is to build and index.
+#
+# Requires: GEMINI_API_KEY passed as an input (actions cannot read secrets).
+
+name: "Start RepoSherlock"
+description: "Build and start RepoSherlock with Qdrant on the runner, and index the docs folder"
+
+inputs:
+  gemini_api_key:
+    description: "Google Gemini API key"
+    required: true
+  docs_path:
+    description: "Folder whose documents are indexed for retrieval"
+    required: false
+    default: "RepoSherlock/docs"
+  gemini_model:
+    description: "Gemini model id"
+    required: false
+    default: "gemini-3.5-flash-lite"
+  github_token:
+    description: "Token the app uses for its own GitHub reads (optional)"
+    required: false
+    default: ""
+
+outputs:
+  url:
+    description: "Base URL of the running instance"
+    value: ${{ steps.health.outputs.url }}
+  documents_indexed:
+    description: "Number of documents indexed"
+    value: ${{ steps.index.outputs.indexed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build RepoSherlock image
+      shell: bash
+      working-directory: ./RepoSherlock
+      run: docker compose -f docker-compose.ci.yml build app
+
+    # --wait blocks on the healthchecks in docker-compose.ci.yml, so this
+    # returns only once the embedding model has finished loading.
+    - name: Start RepoSherlock and Qdrant
+      shell: bash
+      working-directory: ./RepoSherlock
+      env:
+        GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
+        GEMINI_MODEL: ${{ inputs.gemini_model }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+      run: docker compose -f docker-compose.ci.yml up -d --wait
+
+    - name: Wait for /health
+      id: health
+      shell: bash
+      run: |
+        set -euo pipefail
+        for attempt in $(seq 1 60); do
+          if curl -fsS --max-time 5 http://localhost:8000/health > /tmp/rs_health.json; then
+            echo "healthy after ${attempt} attempt(s): $(cat /tmp/rs_health.json)"
+            echo "url=http://localhost:8000" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "::error::RepoSherlock did not become healthy within 120s"
+        cd ./RepoSherlock && docker compose -f docker-compose.ci.yml logs --tail 80
+        exit 1
+
+    - name: Index documentation
+      id: index
+      shell: bash
+      env:
+        DOCS_PATH: ${{ inputs.docs_path }}
+      run: |
+        set -euo pipefail
+        count=0
+        if [ -d "$DOCS_PATH" ]; then
+          while IFS= read -r -d '' file; do
+            if curl -fsS --max-time 180 -X POST http://localhost:8000/docs/upload \
+                 -F "file=@${file}" > /tmp/rs_upload.json; then
+              echo "indexed: $(basename "$file") -> $(cat /tmp/rs_upload.json)"
+              count=$((count + 1))
+            else
+              echo "::warning::failed to index $(basename "$file")"
+            fi
+          done < <(find "$DOCS_PATH" -type f \
+                     \( -iname '*.pdf' -o -iname '*.md' -o -iname '*.txt' -o -iname '*.log' \) \
+                     ! -iname 'README.md' -print0)
+        else
+          echo "::notice::no docs folder at ${DOCS_PATH}; RepoSherlock will answer nothing"
+        fi
+        echo "indexed=${count}" >> "$GITHUB_OUTPUT"
+        echo "documents indexed: ${count}"

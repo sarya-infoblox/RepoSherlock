@@ -1,13 +1,26 @@
-# .github/workflows/pr-handler.yml
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock — PR Handler
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #
-# FULL PR AUTOMATION:
-#   1. Detect if PR author is a maintainer (write/admin) or external contributor
-#   2. External PRs → request Copilot review + notify maintainers
-#   3. All PRs → add summary comment with PR details
-#   4. Label PRs appropriately (external-contributor, needs-review, ai-reviewed)
+# What this does:
+#   Detects whether a pull request came from a maintainer or an external
+#   contributor, labels it, requests a Copilot review when enabled, and
+#   notifies maintainers about external contributions.
 #
-# SECRETS NEEDED:
-#   COPILOT_PAT - GitHub fine-grained PAT with Issues (R/W), Pull Requests (R/W), Metadata (Read)
+# Required secrets:
+#   GITHUB_TOKEN — provided automatically by Actions, no setup needed
+#
+# Optional secrets:
+#   COPILOT_PAT — GitHub PAT with Issues and Pull Requests write access.
+#                 Only needed for Copilot features; when absent those steps
+#                 are skipped and everything else still runs.
+#   MAIL_USERNAME / MAIL_PASSWORD — only when email_enabled: true
+#
+# Configuration:
+#   .github/maintainers.yml — see .github/maintainers.yml.template
+#
+# Setup guide: .github/SETUP.md
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 name: "🔍 PR Handler"
 
@@ -21,7 +34,83 @@ permissions:
   contents: read
 
 jobs:
+  # ─── Read .github/maintainers.yml once, share it with every job ───
+  # Absent file, absent keys and absent secrets all resolve to safe defaults,
+  # so a fork that adds only GEMINI_API_KEY still runs green.
+  load-config:
+    runs-on: ubuntu-latest
+    outputs:
+      copilot_enabled: ${{ steps.cfg.outputs.copilot_enabled }}
+      copilot_usable: ${{ steps.cfg.outputs.copilot_usable }}
+      email_enabled: ${{ steps.cfg.outputs.email_enabled }}
+      smtp_server: ${{ steps.cfg.outputs.smtp_server }}
+      smtp_port: ${{ steps.cfg.outputs.smtp_port }}
+      test_mode: ${{ steps.cfg.outputs.test_mode }}
+      stale_days: ${{ steps.cfg.outputs.stale_days }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse configuration
+        id: cfg
+        env:
+          # Secrets cannot be referenced in an `if:` condition, so presence is
+          # turned into a plain string output here and tested downstream.
+          HAS_COPILOT_PAT: ${{ secrets.COPILOT_PAT != '' }}
+          HAS_MAIL_CREDS: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          CONFIG=.github/maintainers.yml
+
+          read_bool() {   # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r' | tr '[:upper:]' '[:lower:]')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+          read_value() {  # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+
+          if [ ! -f "$CONFIG" ]; then
+            echo "::notice::no .github/maintainers.yml; using defaults"
+          fi
+
+          COPILOT=$(read_bool copilot_enabled true)
+          EMAIL=$(read_bool email_enabled false)
+          # Copilot needs both the switch and the PAT. Either one missing
+          # means skip, not fail.
+          if [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" = "true" ]; then
+            USABLE=true
+          else
+            USABLE=false
+            [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" != "true" ] \
+              && echo "::notice::copilot_enabled is true but COPILOT_PAT is not set; skipping Copilot steps"
+          fi
+          # Same for email: enabling it without credentials would fail the run.
+          if [ "$EMAIL" = "true" ] && [ "$HAS_MAIL_CREDS" != "true" ]; then
+            echo "::warning::email_enabled is true but MAIL_USERNAME/MAIL_PASSWORD are not set; skipping email"
+            EMAIL=false
+          fi
+
+          {
+            echo "copilot_enabled=$COPILOT"
+            echo "copilot_usable=$USABLE"
+            echo "email_enabled=$EMAIL"
+            echo "smtp_server=$(read_value email_smtp_server smtp.office365.com)"
+            echo "smtp_port=$(read_value email_smtp_port 587)"
+            echo "test_mode=$(read_bool test_mode false)"
+            echo "stale_days=$(read_value stale_days 14)"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "copilot=$COPILOT usable=$USABLE email=$EMAIL"
+
   review-and-notify:
+    needs: load-config
     runs-on: ubuntu-latest
     steps:
       - name: Checkout for config
@@ -32,7 +121,7 @@ jobs:
         id: check-author
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const fs = require('fs');
             const prAuthor = context.payload.pull_request.user.login;
@@ -89,7 +178,7 @@ jobs:
       - name: Label PR
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const isMaintainer = '${{ steps.check-author.outputs.is_maintainer }}' === 'true';
             const labels = ['ai-reviewed'];
@@ -132,10 +221,13 @@ jobs:
             });
 
       # ─── Step 3: Request Copilot review ───
+      # Skipped when copilot_enabled is false or COPILOT_PAT is absent; the PR
+      # is still labelled and maintainers are still notified.
       - name: Request Copilot as reviewer
+        if: needs.load-config.outputs.copilot_usable == 'true'
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             try {
               await github.rest.pulls.requestReviewers({
@@ -154,7 +246,7 @@ jobs:
         id: pr-details
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const pr = context.payload.pull_request;
 
@@ -178,8 +270,10 @@ jobs:
       - name: Notify maintainers
         if: steps.check-author.outputs.is_maintainer == 'false'
         uses: actions/github-script@v7
+        env:
+          COPILOT_USABLE: ${{ needs.load-config.outputs.copilot_usable }}
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const pr = context.payload.pull_request;
             const stats = JSON.parse('${{ steps.pr-details.outputs.stats }}'.replace(/'/g, "\\'"));
@@ -224,8 +318,12 @@ jobs:
               stats.file_list.map(f => `- ${f}`).join('\n'),
               stats.file_list.length >= 15 ? '\n_(showing first 15 files)_' : '',
               '',
-              '**Status:** Copilot has been assigned for automated code review.',
-              'Once Copilot review is complete, a maintainer should verify and merge.',
+              process.env.COPILOT_USABLE === 'true'
+                ? '**Status:** Copilot has been assigned for automated code review.'
+                : '**Status:** awaiting maintainer review (Copilot is not enabled for this repository).',
+              process.env.COPILOT_USABLE === 'true'
+                ? 'Once Copilot review is complete, a maintainer should verify and merge.'
+                : '',
               '',
               `**Maintainers:** ${mentions} — please review when ready.`,
               '',
@@ -260,11 +358,11 @@ jobs:
             }
 
       - name: Send email to maintainers
-        if: steps.check-author.outputs.is_maintainer == 'false' && steps.email-config.outputs.enabled == 'true' && steps.email-config.outputs.emails != ''
+        if: steps.check-author.outputs.is_maintainer == 'false' && needs.load-config.outputs.email_enabled == 'true' && steps.email-config.outputs.emails != ''
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: smtp.office365.com
-          server_port: 587
+          server_address: ${{ needs.load-config.outputs.smtp_server }}
+          server_port: ${{ needs.load-config.outputs.smtp_port }}
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[${{ github.repository }}] External PR needs review: ${{ github.event.pull_request.title }}"

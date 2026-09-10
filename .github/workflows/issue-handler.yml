@@ -1,17 +1,26 @@
-# .github/workflows/issue-handler.yml
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock — Issue Handler
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #
-# FULL ISSUE AUTOMATION:
-#   1. Triage: classify as bug / enhancement / question / duplicate
-#   2. Questions → auto-reply with AI label, close
-#   3. Bugs/Enhancements → assign Copilot to generate fix PR
-#   4. Notify maintainers listed in .github/maintainers.yml
+# What this does:
+#   Triages a new issue as bug / enhancement / question, labels it, replies
+#   to questions, and hands bugs and enhancements to Copilot when enabled.
+#   Notifies the maintainers listed in .github/maintainers.yml.
 #
-# SECRETS NEEDED:
-#   COPILOT_PAT - GitHub fine-grained PAT with Issues (R/W), Pull Requests (R/W), Metadata (Read)
+# Required secrets:
+#   GITHUB_TOKEN — provided automatically by Actions, no setup needed
 #
-# MAINTAINER LIST:
-#   Edit .github/maintainers.yml to control who gets notified.
-#   If that file is missing, falls back to repo collaborators with write access.
+# Optional secrets:
+#   COPILOT_PAT — GitHub PAT with Issues and Pull Requests write access.
+#                 Only needed for Copilot features; when absent those steps
+#                 are skipped and everything else still runs.
+#   MAIL_USERNAME / MAIL_PASSWORD — only when email_enabled: true
+#
+# Configuration:
+#   .github/maintainers.yml — see .github/maintainers.yml.template
+#
+# Setup guide: .github/SETUP.md
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 name: "🤖 Issue Handler"
 
@@ -25,7 +34,83 @@ permissions:
   contents: read
 
 jobs:
+  # ─── Read .github/maintainers.yml once, share it with every job ───
+  # Absent file, absent keys and absent secrets all resolve to safe defaults,
+  # so a fork that adds only GEMINI_API_KEY still runs green.
+  load-config:
+    runs-on: ubuntu-latest
+    outputs:
+      copilot_enabled: ${{ steps.cfg.outputs.copilot_enabled }}
+      copilot_usable: ${{ steps.cfg.outputs.copilot_usable }}
+      email_enabled: ${{ steps.cfg.outputs.email_enabled }}
+      smtp_server: ${{ steps.cfg.outputs.smtp_server }}
+      smtp_port: ${{ steps.cfg.outputs.smtp_port }}
+      test_mode: ${{ steps.cfg.outputs.test_mode }}
+      stale_days: ${{ steps.cfg.outputs.stale_days }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse configuration
+        id: cfg
+        env:
+          # Secrets cannot be referenced in an `if:` condition, so presence is
+          # turned into a plain string output here and tested downstream.
+          HAS_COPILOT_PAT: ${{ secrets.COPILOT_PAT != '' }}
+          HAS_MAIL_CREDS: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          CONFIG=.github/maintainers.yml
+
+          read_bool() {   # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r' | tr '[:upper:]' '[:lower:]')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+          read_value() {  # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+
+          if [ ! -f "$CONFIG" ]; then
+            echo "::notice::no .github/maintainers.yml; using defaults"
+          fi
+
+          COPILOT=$(read_bool copilot_enabled true)
+          EMAIL=$(read_bool email_enabled false)
+          # Copilot needs both the switch and the PAT. Either one missing
+          # means skip, not fail.
+          if [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" = "true" ]; then
+            USABLE=true
+          else
+            USABLE=false
+            [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" != "true" ] \
+              && echo "::notice::copilot_enabled is true but COPILOT_PAT is not set; skipping Copilot steps"
+          fi
+          # Same for email: enabling it without credentials would fail the run.
+          if [ "$EMAIL" = "true" ] && [ "$HAS_MAIL_CREDS" != "true" ]; then
+            echo "::warning::email_enabled is true but MAIL_USERNAME/MAIL_PASSWORD are not set; skipping email"
+            EMAIL=false
+          fi
+
+          {
+            echo "copilot_enabled=$COPILOT"
+            echo "copilot_usable=$USABLE"
+            echo "email_enabled=$EMAIL"
+            echo "smtp_server=$(read_value email_smtp_server smtp.office365.com)"
+            echo "smtp_port=$(read_value email_smtp_port 587)"
+            echo "test_mode=$(read_bool test_mode false)"
+            echo "stale_days=$(read_value stale_days 14)"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "copilot=$COPILOT usable=$USABLE email=$EMAIL"
+
   triage-and-route:
+    needs: load-config
     runs-on: ubuntu-latest
     outputs:
       category: ${{ steps.triage.outputs.category }}
@@ -36,7 +121,7 @@ jobs:
         id: triage
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const title = context.payload.issue.title.toLowerCase();
             const body = (context.payload.issue.body || '').toLowerCase();
@@ -116,7 +201,7 @@ jobs:
       - name: Apply category label
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const category = '${{ steps.triage.outputs.category }}';
             const labelMap = {
@@ -169,14 +254,14 @@ jobs:
 
   # ─── Job 2: Handle Questions ───
   handle-question:
-    needs: triage-and-route
+    needs: [triage-and-route, load-config]
     if: needs.triage-and-route.outputs.is_question == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Auto-reply to question
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const issueTitle = context.payload.issue.title;
             const issueBody = context.payload.issue.body || '';
@@ -207,7 +292,7 @@ jobs:
       - name: Close question issue
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             await github.rest.issues.update({
               owner: context.repo.owner,
@@ -219,23 +304,28 @@ jobs:
 
   # ─── Job 3: Handle Bugs & Enhancements → Assign Copilot ───
   handle-code-issue:
-    needs: triage-and-route
+    needs: [triage-and-route, load-config]
     if: needs.triage-and-route.outputs.is_question == 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout for config
         uses: actions/checkout@v4
 
+      # Skipped when copilot_enabled is false or COPILOT_PAT is absent. The
+      # issue is still labelled and maintainers are still notified.
       - name: Assign Copilot to work on issue
+        if: needs.load-config.outputs.copilot_usable == 'true'
         uses: otto-de/assign_issue_toCopilot_action@v1.0.1
         with:
           issue_number: ${{ github.event.issue.number }}
-          github_token: ${{ secrets.COPILOT_PAT }}
+          github_token: ${{ secrets.COPILOT_PAT || github.token }}
 
       - name: Notify maintainers
         uses: actions/github-script@v7
+        env:
+          COPILOT_USABLE: ${{ needs.load-config.outputs.copilot_usable }}
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const fs = require('fs');
             const category = '${{ needs.triage-and-route.outputs.category }}';
@@ -268,8 +358,13 @@ jobs:
             const mentions = maintainers.map(m => `@${m}`).join(' ');
             const emoji = category === 'bug' ? '🐛' : '✨';
 
+            const copilotUsable = process.env.COPILOT_USABLE === 'true';
+            const headline = copilotUsable
+              ? `${emoji} **New ${category} reported — Copilot is working on it**`
+              : `${emoji} **New ${category} reported**`;
+
             const notification = [
-              `${emoji} **New ${category} reported — Copilot is working on it**`,
+              headline,
               '',
               `| Field | Details |`,
               `|-------|---------|`,
@@ -277,8 +372,12 @@ jobs:
               `| **Author** | @${issue.user.login} |`,
               `| **Title** | ${issue.title} |`,
               '',
-              'Copilot has been assigned and will create a PR shortly.',
-              'Once the PR is ready, please review and merge if appropriate.',
+                copilotUsable
+                ? 'Copilot has been assigned and will create a PR shortly.'
+                : 'No automated fix was requested (Copilot is not enabled for this repository).',
+              copilotUsable
+                ? 'Once the PR is ready, please review and merge if appropriate.'
+                : 'A maintainer will need to pick this up.',
               '',
               `**Maintainers notified:** ${mentions}`,
               '',
@@ -314,11 +413,11 @@ jobs:
             }
 
       - name: Send email to maintainers
-        if: steps.email-config.outputs.enabled == 'true' && steps.email-config.outputs.emails != ''
+        if: needs.load-config.outputs.email_enabled == 'true' && steps.email-config.outputs.emails != ''
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: smtp.office365.com
-          server_port: 587
+          server_address: ${{ needs.load-config.outputs.smtp_server }}
+          server_port: ${{ needs.load-config.outputs.smtp_port }}
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[${{ github.repository }}] New ${{ needs.triage-and-route.outputs.category }}: ${{ github.event.issue.title }}"

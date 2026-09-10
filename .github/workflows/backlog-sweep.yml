@@ -1,16 +1,26 @@
-# .github/workflows/backlog-sweep.yml
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock — Backlog Sweep
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #
-# BACKLOG SWEEP (runs on schedule):
-#   1. Find all open issues without 'ai-triaged' label → triage them
-#   2. Find all open PRs without 'ai-reviewed' label → request Copilot review
-#   3. Find stale issues/PRs (no activity for 14 days) → ping maintainers
-#   4. Generates a summary report as an issue comment
+# What this does:
+#   Runs on a schedule: triages untriaged issues, requests review on
+#   unreviewed pull requests, pings maintainers about stale items, and
+#   emails a summary when email is enabled.
 #
-# SECRETS NEEDED:
-#   COPILOT_PAT - GitHub fine-grained PAT
+# Required secrets:
+#   GITHUB_TOKEN — provided automatically by Actions, no setup needed
 #
-# SCHEDULE:
-#   Runs weekdays at 8:00 AM UTC — adjust the cron as needed
+# Optional secrets:
+#   COPILOT_PAT — GitHub PAT with Issues and Pull Requests write access.
+#                 Only needed for Copilot features; when absent those steps
+#                 are skipped and everything else still runs.
+#   MAIL_USERNAME / MAIL_PASSWORD — only when email_enabled: true
+#
+# Configuration:
+#   .github/maintainers.yml — see .github/maintainers.yml.template
+#
+# Setup guide: .github/SETUP.md
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 name: "📋 Backlog Sweep"
 
@@ -25,7 +35,83 @@ permissions:
   contents: read
 
 jobs:
+  # ─── Read .github/maintainers.yml once, share it with every job ───
+  # Absent file, absent keys and absent secrets all resolve to safe defaults,
+  # so a fork that adds only GEMINI_API_KEY still runs green.
+  load-config:
+    runs-on: ubuntu-latest
+    outputs:
+      copilot_enabled: ${{ steps.cfg.outputs.copilot_enabled }}
+      copilot_usable: ${{ steps.cfg.outputs.copilot_usable }}
+      email_enabled: ${{ steps.cfg.outputs.email_enabled }}
+      smtp_server: ${{ steps.cfg.outputs.smtp_server }}
+      smtp_port: ${{ steps.cfg.outputs.smtp_port }}
+      test_mode: ${{ steps.cfg.outputs.test_mode }}
+      stale_days: ${{ steps.cfg.outputs.stale_days }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse configuration
+        id: cfg
+        env:
+          # Secrets cannot be referenced in an `if:` condition, so presence is
+          # turned into a plain string output here and tested downstream.
+          HAS_COPILOT_PAT: ${{ secrets.COPILOT_PAT != '' }}
+          HAS_MAIL_CREDS: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          CONFIG=.github/maintainers.yml
+
+          read_bool() {   # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r' | tr '[:upper:]' '[:lower:]')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+          read_value() {  # key, default
+            local value
+            value=$(grep -E "^[[:space:]]*$1:" "$CONFIG" 2>/dev/null \
+                    | head -1 | sed -E "s/^[^:]*:[[:space:]]*//" \
+                    | tr -d '"'"'"' \r')
+            [ -n "${value:-}" ] && echo "$value" || echo "$2"
+          }
+
+          if [ ! -f "$CONFIG" ]; then
+            echo "::notice::no .github/maintainers.yml; using defaults"
+          fi
+
+          COPILOT=$(read_bool copilot_enabled true)
+          EMAIL=$(read_bool email_enabled false)
+          # Copilot needs both the switch and the PAT. Either one missing
+          # means skip, not fail.
+          if [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" = "true" ]; then
+            USABLE=true
+          else
+            USABLE=false
+            [ "$COPILOT" = "true" ] && [ "$HAS_COPILOT_PAT" != "true" ] \
+              && echo "::notice::copilot_enabled is true but COPILOT_PAT is not set; skipping Copilot steps"
+          fi
+          # Same for email: enabling it without credentials would fail the run.
+          if [ "$EMAIL" = "true" ] && [ "$HAS_MAIL_CREDS" != "true" ]; then
+            echo "::warning::email_enabled is true but MAIL_USERNAME/MAIL_PASSWORD are not set; skipping email"
+            EMAIL=false
+          fi
+
+          {
+            echo "copilot_enabled=$COPILOT"
+            echo "copilot_usable=$USABLE"
+            echo "email_enabled=$EMAIL"
+            echo "smtp_server=$(read_value email_smtp_server smtp.office365.com)"
+            echo "smtp_port=$(read_value email_smtp_port 587)"
+            echo "test_mode=$(read_bool test_mode false)"
+            echo "stale_days=$(read_value stale_days 14)"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "copilot=$COPILOT usable=$USABLE email=$EMAIL"
+
   sweep-issues:
+    needs: load-config
     runs-on: ubuntu-latest
     steps:
       - name: Checkout for config
@@ -34,14 +120,16 @@ jobs:
       - name: Sweep unattended issues
         id: sweep-issues
         uses: actions/github-script@v7
+        env:
+          STALE_DAYS: ${{ needs.load-config.outputs.stale_days }}
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const fs = require('fs');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const now = new Date();
-            const staleThreshold = 14; // days
+            const staleThreshold = Number(process.env.STALE_DAYS || 14); // from maintainers.yml
             let processed = 0;
             let staleCount = 0;
             let skipped = 0;
@@ -212,11 +300,11 @@ jobs:
             }
 
       - name: Send sweep summary email
-        if: steps.email-config.outputs.enabled == 'true' && steps.email-config.outputs.emails != ''
+        if: needs.load-config.outputs.email_enabled == 'true' && steps.email-config.outputs.emails != ''
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: smtp.office365.com
-          server_port: 587
+          server_address: ${{ needs.load-config.outputs.smtp_server }}
+          server_port: ${{ needs.load-config.outputs.smtp_port }}
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[${{ github.repository }}] 📋 Backlog sweep report"
@@ -239,6 +327,7 @@ jobs:
             <p><small>🤖 Sent by AI automation — runs weekdays at 8 AM UTC</small></p>
 
   sweep-prs:
+    needs: load-config
     runs-on: ubuntu-latest
     steps:
       - name: Checkout for config
@@ -246,8 +335,10 @@ jobs:
 
       - name: Sweep unreviewed PRs
         uses: actions/github-script@v7
+        env:
+          COPILOT_USABLE: ${{ needs.load-config.outputs.copilot_usable }}
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const fs = require('fs');
             const owner = context.repo.owner;
@@ -319,15 +410,19 @@ jobs:
                 }
               }
 
-              // Request Copilot review
-              try {
-                await github.rest.pulls.requestReviewers({
-                  owner, repo,
-                  pull_number: pr.number,
-                  reviewers: ['Copilot']
-                });
-              } catch (error) {
-                console.log(`Could not assign Copilot to PR #${pr.number}: ${error.message}`);
+              // Request Copilot review — only when enabled and a PAT exists.
+              if (process.env.COPILOT_USABLE === 'true') {
+                try {
+                  await github.rest.pulls.requestReviewers({
+                    owner, repo,
+                    pull_number: pr.number,
+                    reviewers: ['Copilot']
+                  });
+                } catch (error) {
+                  console.log(`Could not assign Copilot to PR #${pr.number}: ${error.message}`);
+                }
+              } else {
+                console.log(`Copilot not enabled; skipping reviewer request for PR #${pr.number}`);
               }
 
               // Label it

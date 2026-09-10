@@ -1,18 +1,26 @@
-# .github/workflows/test-automation.yml
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock — Test Automation
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #
-# MANUAL TEST WORKFLOW
-# Lets you test every automation scenario on your own fork
-# without needing external contributors or real customer issues.
+# What this does:
+#   Manually triggered. Creates test issues and pull requests so every
+#   automation path can be exercised on your own repository without
+#   needing a second account or a real contributor.
 #
-# HOW TO USE:
-#   1. Go to Actions tab in your repo
-#   2. Click "🧪 Test Automation" in the left sidebar
-#   3. Click "Run workflow"
-#   4. Select which test to run
-#   5. Watch the results in Issues and PRs tabs
+# Required secrets:
+#   GITHUB_TOKEN — provided automatically by Actions, no setup needed
 #
-# SECRETS NEEDED:
-#   COPILOT_PAT - same one you already set up
+# Optional secrets:
+#   COPILOT_PAT — GitHub PAT with Issues and Pull Requests write access.
+#                 Only needed for Copilot features; when absent those steps
+#                 are skipped and everything else still runs.
+#   MAIL_USERNAME / MAIL_PASSWORD — only when email_enabled: true
+#
+# Configuration:
+#   .github/maintainers.yml — see .github/maintainers.yml.template
+#
+# Setup guide: .github/SETUP.md
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 name: "🧪 Test Automation"
 
@@ -39,6 +47,9 @@ permissions:
   contents: write
 
 jobs:
+  # No load-config job here: this workflow only creates fixtures and has no
+  # Copilot or email steps to gate. The other three read maintainers.yml.
+
   # ─── Test: Question Issue ───
   test-question:
     if: inputs.test_scenario == 'question-issue' || inputs.test_scenario == 'all'
@@ -47,7 +58,7 @@ jobs:
       - name: Create test question issue
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const issue = await github.rest.issues.create({
               owner: context.repo.owner,
@@ -75,7 +86,7 @@ jobs:
       - name: Create test bug issue
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const issue = await github.rest.issues.create({
               owner: context.repo.owner,
@@ -113,7 +124,7 @@ jobs:
       - name: Create test enhancement issue
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const issue = await github.rest.issues.create({
               owner: context.repo.owner,
@@ -146,12 +157,12 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.COPILOT_PAT }}
+          token: ${{ secrets.COPILOT_PAT || github.token }}
 
       - name: Create test branch and PR
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -229,7 +240,7 @@ jobs:
       - name: Test maintainer notification
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const fs = require('fs');
             const owner = context.repo.owner;
@@ -299,7 +310,7 @@ jobs:
       - name: Create unlabeled issues for sweep to find
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.COPILOT_PAT }}
+          github-token: ${{ secrets.COPILOT_PAT || github.token }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;

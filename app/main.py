@@ -4,6 +4,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse
 from app.routers import investigator, pr_analyser, doc_assistant, github_integration
 from app.services.error_handler import global_exception_handler
+from app.services.github_service import has_token
 
 app = FastAPI(
     title="RepoSherlock",
@@ -37,4 +38,6 @@ async def home(request: Request):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    # github_token_configured moved here when GET /github/settings was removed:
+    # the Settings tab still needs to show whether publishing will work.
+    return {"status": "ok", "github_token_configured": has_token()}

@@ -94,11 +94,7 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
         "status": "investigated"
     }
 
-# Truncation happens here, at the point the prompt is built, because this is
-# the only choke point both paths pass through: a diff fetched from GitHub and
-# a diff pasted by hand into the UI. Capping only at fetch time left manual
-# input unbounded. GITHUB_MAX_DIFF_CHARS still bounds the API response body;
-# this bounds what reaches the model.
+# Caps what reaches the model; both fetched and hand-pasted diffs pass here.
 MAX_DIFF_CHARS = int(os.getenv("PR_MAX_DIFF_CHARS", "15000"))
 
 
@@ -291,10 +287,7 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     }
 
 
-# Below this cosine score a retrieved chunk is treated as unrelated rather
-# than merely unhelpful. Measured on the sample corpus: an answerable question
-# scored 0.32, a same-topic-but-unanswerable one 0.27, and a question about an
-# entirely different subject 0.07 / -0.01. Tune with RAG_RELEVANCE_FLOOR.
+# Cosine score below which a chunk counts as unrelated, not merely unhelpful.
 RELEVANCE_FLOOR = float(os.getenv("RAG_RELEVANCE_FLOOR", "0.15"))
 
 

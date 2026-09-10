@@ -349,44 +349,6 @@ async function loadDocStatus() {
 // Settings
 // ═══════════════════════════════════════════════════════
 
-async function updateAutoPost() {
-    const checked = document.getElementById("auto-post-toggle").checked;
-
-    try {
-        await fetch(`${API}/github/settings`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ auto_post: checked })
-        });
-    } catch (e) {
-        console.error("Settings update failed:", e);
-    }
-}
-
-// Reflect the server's actual state on load, rather than showing the
-// switch's default-off position regardless of what the backend holds.
-async function loadSettings() {
-    const statusDiv = document.getElementById("token-status");
-    try {
-        const response = await fetch(`${API}/github/settings`);
-        const data = await response.json();
-
-        document.getElementById("auto-post-toggle").checked = Boolean(data.auto_post);
-
-        if (data.github_token_configured) {
-            statusDiv.innerHTML =
-                '<span class="badge bg-success">Token configured</span>' +
-                '<span class="text-muted small ms-2">Publishing to GitHub is available</span>';
-        } else {
-            statusDiv.innerHTML =
-                '<span class="badge bg-secondary">No token</span>' +
-                '<span class="text-muted small ms-2">Add GITHUB_TOKEN to .env to enable publishing</span>';
-        }
-    } catch (e) {
-        statusDiv.innerHTML = `<span class="text-danger small">${escapeHTML(e.message)}</span>`;
-    }
-}
-
 async function checkHealth() {
     const div = document.getElementById("system-status");
     try {
@@ -399,13 +361,16 @@ async function checkHealth() {
             <div class="alert alert-dark small">
                 <strong>API:</strong> <span class="text-success">${escapeHTML(hData.status || "unknown")}</span><br>
                 <strong>Vector DB:</strong> ${dData.vector_db?.total_chunks || 0} chunks indexed<br>
-                <strong>Indexed docs:</strong> ${dData.indexed_documents?.length || 0} searchable / ${dData.files_on_disk?.length || 0} on disk
+                <strong>Indexed docs:</strong> ${dData.indexed_documents?.length || 0} searchable / ${dData.files_on_disk?.length || 0} on disk<br>
+                <strong>GitHub:</strong> ${hData.github_token_configured
+                    ? '<span class="badge bg-success">Token configured</span>'
+                    : '<span class="badge bg-secondary">No token</span>' +
+                      '<span class="text-muted"> — add GITHUB_TOKEN to .env to publish</span>'}
             </div>`;
     } catch (e) {
         div.innerHTML = `<div class="alert alert-danger small">System error: ${escapeHTML(e.message)}</div>`;
     }
 }
-
 
 
 // ═══════════════════════════════════════════════════════
@@ -592,6 +557,5 @@ function showError(section, message) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    loadSettings();
     loadDocStatus();
 });

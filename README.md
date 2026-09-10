@@ -188,11 +188,10 @@ uvicorn app.main:app --reload
 | POST | `/analyse/pr` | Analyse a PR (manual input) |
 | POST | `/github/investigate` | Investigate an issue or PR from a GitHub URL |
 | POST | `/github/post-back` | Publish report to GitHub (requires `GITHUB_TOKEN`) |
-| GET/POST | `/github/settings` | Read/toggle the auto-post flag |
 | POST | `/docs/upload` | Upload documentation (PDF, MD, TXT, LOG) |
 | POST | `/docs/ask` | Ask questions (RAG) |
 | GET | `/docs/status` | Indexed documents, unindexed files, vector DB health |
-| GET | `/health` | Health check |
+| GET | `/health` | Health check, and whether `GITHUB_TOKEN` is configured |
 
 ---
 
@@ -202,8 +201,8 @@ uvicorn app.main:app --reload
   (`torch==2.2.2`, `numpy<2`, `transformers<5`). PyTorch ships no macOS x86_64
   wheels past 2.2.2, so newer `sentence-transformers` cannot import there. The
   Docker image is Linux and installs a CPU-only torch build.
-- **`auto_post` is not wired.** The flag is stored and returned, but nothing reads
-  it — publishing to GitHub is always the explicit button/endpoint call.
+- **Publishing is always explicit.** There is no auto-post; the report is posted
+  only when `/github/post-back` is called (the Publish button).
 - Uploaded files live in `data/uploads/`; their vectors live in Qdrant. A file on
   disk with no vectors is not searchable, and `/docs/status` reports that
   explicitly under `not_indexed`.

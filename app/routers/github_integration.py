@@ -155,35 +155,3 @@ def post_report_to_github(req: PostBackRequest):
 
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
-
-
-# ─── Settings ─────────────────────────────────────────────────
-
-class SettingsRequest(BaseModel):
-    auto_post: bool = False  # toggle for auto posting
-
-
-# In-memory settings (we'll move to DB later if needed)
-settings = {"auto_post": False}
-
-
-@router.post("/settings")
-def update_settings(req: SettingsRequest):
-    """
-    Toggle auto-post on/off.
-    When OFF (default): user must click "Publish to GitHub" manually.
-    When ON: investigation reports auto-post to the issue/PR.
-
-    NOTE: the flag is stored but nothing reads it yet — /github/investigate
-    does not consult it, so posting is manual regardless of this setting.
-    """
-    settings["auto_post"] = req.auto_post
-    return {
-        "auto_post": settings["auto_post"],
-        "message": "Auto-post enabled" if req.auto_post else "Auto-post disabled (manual publish only)"
-    }
-
-
-@router.get("/settings")
-def get_settings():
-    return {**settings, "github_token_configured": has_token()}

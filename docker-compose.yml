@@ -26,6 +26,9 @@ services:
       - QDRANT_PORT=6333
     volumes:
       - ./data/uploads:/app/data/uploads
+      # Mounted, not baked in: editing pr_checklist.yml is meant to take effect
+      # on `docker compose restart app` without an image rebuild.
+      - ./app/config:/app/app/config:ro
     depends_on:
       - qdrant
     restart: unless-stopped

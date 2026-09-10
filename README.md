@@ -18,7 +18,24 @@ back, so a review can never be posted to an issue thread by mistake.
 Paste a GitHub issue URL or describe a problem manually. RepoSherlock analyses logs, stacktraces, and context to produce a structured investigation report with root cause, confidence score, evidence, and suggested fixes.
 
 ### 📝 PR Analyser
-Paste a GitHub PR URL or provide a diff manually. RepoSherlock reviews code changes for bugs, security issues, performance concerns, missing tests, and provides an overall recommendation.
+Paste a GitHub PR URL or provide a diff manually. Every check in
+[`app/config/pr_checklist.yml`](app/config/pr_checklist.yml) is evaluated and
+returned as structured JSON — grouped by category, with severity, status,
+evidence and a one-line message per check.
+
+**The checklist is config, not code.** Add, remove or reword a check in that
+file and `docker compose restart app`; nothing in Python changes. The file is
+bind-mounted into the container for exactly this reason. Invalid config is
+rejected at load with a specific error (unknown severity, duplicate id, missing
+description, empty category).
+
+Checks marked `needs_full_repo: true` cannot be settled from a diff alone
+(unused imports, cross-file duplication, resource leaks, missing returns, test
+existence). These are listed in the prompt as known limitations and come back
+with status `needs_full_repo` rather than a guess.
+
+Statuses: `pass` · `fail` · `warning` · `needs_full_repo` · `not_applicable` ·
+`not_reported` (the model skipped it — surfaced rather than assumed to pass).
 
 ### 📚 Doc Assistant (RAG)
 Upload your documentation (PDF, Markdown, text files). Ask questions in natural language. RepoSherlock finds the most relevant sections and answers grounded in your actual docs — no hallucination.

@@ -103,16 +103,16 @@ async function investigateFromURL() {
         // Trust the server's classification over the client-side guess.
         lastKind = data.type === "pr" ? "pr" : "issue";
         lastURL = url;
-        lastReport = lastKind === "pr"
+        const payload = lastKind === "pr"
             ? (data.review && data.review.review)
             : (data.investigation && data.investigation.report);
 
-        if (!lastReport) {
+        if (!payload) {
             showError("inv", "The server returned no report for this " + lastKind + ".");
             return;
         }
 
-        showResult("inv", lastReport);
+        renderReview("inv", payload);
         showPublish(lastKind);
     } catch (e) {
         showError("inv", e.message);
@@ -156,8 +156,7 @@ async function investigateManual() {
 
         lastKind = kind;
         lastURL = "";   // manual input has no thread to publish to
-        lastReport = kind === "pr" ? data.review : data.report;
-        showResult("inv", lastReport);
+        renderReview("inv", kind === "pr" ? data.review : data.report);
         showPublish(kind);
     } catch (e) {
         showError("inv", e.message);
@@ -408,6 +407,137 @@ async function checkHealth() {
 }
 
 
+
+// ═══════════════════════════════════════════════════════
+// Structured PR review rendering
+//
+// analyse_pr returns JSON when the model complied and a markdown string when
+// it did not, so both shapes must render. Grouping by category happens here
+// rather than in the prompt, which keeps ordering stable across runs.
+// ═══════════════════════════════════════════════════════
+
+const STATUS_META = {
+    pass:            ["✅", "Pass",            "check-pass"],
+    fail:            ["❌", "Fail",            "check-fail"],
+    warning:         ["🟡", "Warning",         "check-warning"],
+    needs_full_repo: ["⚠️", "Needs full repo", "check-needs-repo"],
+    not_applicable:  ["➖", "N/A",             "check-na"],
+    not_reported:    ["⚠️", "Not reported",    "check-warning"]
+};
+
+const RESULT_META = {
+    APPROVE:                  ["bg-success", "APPROVE"],
+    APPROVE_WITH_SUGGESTIONS: ["bg-warning text-dark", "APPROVE WITH SUGGESTIONS"],
+    REQUEST_CHANGES:          ["bg-danger", "REQUEST CHANGES"]
+};
+
+const STRENGTH_META = {
+    strong:   ["bg-success", "Evidence: strong"],
+    moderate: ["bg-warning text-dark", "Evidence: moderate"],
+    weak:     ["bg-danger", "Evidence: weak"]
+};
+
+function isStructuredReview(review) {
+    return review && typeof review === "object" && Array.isArray(review.checks);
+}
+
+function renderStructuredReview(r) {
+    const result = RESULT_META[r.overall_result] || ["bg-secondary", String(r.overall_result || "UNKNOWN")];
+    const strength = STRENGTH_META[r.evidence_strength] || ["bg-secondary", `Evidence: ${r.evidence_strength || "unknown"}`];
+
+    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-3">';
+    html += `<span class="badge ${result[0]} fs-6">${escapeHTML(result[1])}</span>`;
+    html += `<span class="badge ${strength[0]}">${escapeHTML(strength[1])}</span>`;
+    html += "</div>";
+
+    if (r.evidence_reason) {
+        html += `<p class="text-muted small mb-3">${escapeHTML(r.evidence_reason)}</p>`;
+    }
+    if (r.summary) {
+        html += `<p class="mb-4">${escapeHTML(r.summary)}</p>`;
+    }
+
+    // Failure counts up front — the reason someone reads a review at all.
+    const fails = r.checks.filter(c => c.status === "fail");
+    if (fails.length) {
+        html += `<p class="small mb-3"><span class="check-fail fw-bold">${fails.length} failing check${fails.length === 1 ? "" : "s"}</span>`;
+        html += `<span class="text-muted"> of ${r.checks.length}</span></p>`;
+    }
+
+    // Group by category, preserving the order the server sent (config order).
+    const groups = [];
+    const index = {};
+    r.checks.forEach(c => {
+        const key = c.category || "Other";
+        if (!(key in index)) { index[key] = groups.length; groups.push([key, []]); }
+        groups[index[key]][1].push(c);
+    });
+
+    groups.forEach(([category, checks]) => {
+        const failed = checks.filter(c => c.status === "fail").length;
+        html += '<div class="check-category">';
+        html += `<h3 class="check-category-title">${escapeHTML(category)}`;
+        if (failed) html += `<span class="badge bg-danger ms-2">${failed} failed</span>`;
+        html += "</h3>";
+        html += '<table class="table table-sm check-table mb-0"><thead><tr>';
+        html += "<th>Check</th><th>Status</th><th>Details</th></tr></thead><tbody>";
+
+        checks.forEach(c => {
+            const meta = STATUS_META[c.status] || ["·", String(c.status || ""), "check-na"];
+            // Security and Bugs failures are the ones that block a merge.
+            const critical = c.status === "fail" && (category === "Security" || category === "Bugs");
+            html += `<tr class="${critical ? "check-row-critical" : ""}">`;
+            html += `<td>${escapeHTML(c.name)}<div class="check-severity">${escapeHTML(c.severity || "")}</div></td>`;
+            html += `<td class="${meta[2]} text-nowrap">${meta[0]} ${escapeHTML(meta[1])}</td>`;
+            html += "<td>" + escapeHTML(c.message || "");
+            if (c.evidence) {
+                html += `<div class="check-evidence"><code>${escapeHTML(c.evidence)}</code></div>`;
+            }
+            html += "</td></tr>";
+        });
+        html += "</tbody></table></div>";
+    });
+
+    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
+        html += '<div class="critical-issues mt-4"><h3 class="check-category-title">Critical Issues</h3><ul class="mb-0">';
+        r.critical_issues.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
+        html += "</ul></div>";
+    }
+
+    if (Array.isArray(r.suggestions) && r.suggestions.length) {
+        html += '<div class="mt-4"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
+        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
+        html += "</ul></div>";
+    }
+
+    return html;
+}
+
+// GitHub post-back takes markdown, so a structured review has to be flattened
+// before publishing — otherwise the comment would be a raw JSON dump.
+function structuredReviewToMarkdown(r) {
+    const lines = [`## Overall Recommendation`, "", String(r.overall_result || "").replace(/_/g, " "), ""];
+    if (r.summary) lines.push("## Summary", "", r.summary, "");
+    lines.push(`## Evidence Strength`, "", `${r.evidence_strength || "unknown"} — ${r.evidence_reason || ""}`, "");
+    lines.push("## Checklist Results", "");
+    let current = null;
+    r.checks.forEach(c => {
+        if (c.category !== current) { current = c.category; lines.push("", `**${current}**`, ""); }
+        const meta = STATUS_META[c.status] || ["·", c.status];
+        lines.push(`- ${meta[0]} **${c.name}** (${c.severity}) — ${c.message || ""}` +
+                   (c.evidence ? ` \`${c.evidence}\`` : ""));
+    });
+    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
+        lines.push("", "## Critical Issues", "");
+        r.critical_issues.forEach(i => lines.push(`- ${i}`));
+    }
+    if (Array.isArray(r.suggestions) && r.suggestions.length) {
+        lines.push("", "## Suggestions", "");
+        r.suggestions.forEach(i => lines.push(`- ${i}`));
+    }
+    return lines.join("\n");
+}
+
 // ═══════════════════════════════════════════════════════
 // Shared helpers
 // ═══════════════════════════════════════════════════════
@@ -438,6 +568,19 @@ function clearResult(section) {
 function showResult(section, markdown) {
     hideLoading(section);
     document.getElementById(`${section}-result`).innerHTML = renderMarkdown(markdown);
+}
+
+// Accepts either the structured JSON review or a markdown string, and keeps
+// lastReport as markdown so publishing to GitHub works for both shapes.
+function renderReview(section, payload) {
+    hideLoading(section);
+    if (isStructuredReview(payload)) {
+        lastReport = structuredReviewToMarkdown(payload);
+        document.getElementById(`${section}-result`).innerHTML = renderStructuredReview(payload);
+    } else {
+        lastReport = payload;
+        document.getElementById(`${section}-result`).innerHTML = renderMarkdown(payload);
+    }
 }
 
 function showError(section, message) {

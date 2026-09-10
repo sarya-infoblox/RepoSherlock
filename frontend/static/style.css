@@ -190,3 +190,91 @@ body {
     background-color: #ffc107;
     border-color: #ffc107;
 }
+
+/* ─── Structured PR Review ──────────────────────── */
+.check-pass       { color: #3fb950; }
+.check-fail       { color: #f85149; }
+.check-warning    { color: #d29922; }
+.check-needs-repo { color: #79c0ff; }
+.check-na         { color: #8b949e; }
+
+.check-category {
+    margin-top: 28px;
+}
+.check-category:first-of-type {
+    margin-top: 8px;
+}
+.check-category-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #ffc107;
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid #30363d;
+}
+
+.check-table {
+    color: #c9d1d9;
+    font-size: 0.88rem;
+    margin-bottom: 0;
+}
+.check-table thead th {
+    color: #8b949e;
+    font-weight: 600;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid #30363d;
+    background: transparent;
+}
+.check-table tbody td {
+    border-top: 1px solid #21262d;
+    border-bottom: none;
+    background: transparent;
+    vertical-align: top;
+    padding: 8px 10px;
+}
+.check-table tbody tr:hover td {
+    background: #1c2128;
+}
+
+/* Failing Security/Bugs checks are the ones that should block a merge. */
+.check-row-critical td {
+    background: rgba(248, 81, 73, 0.06);
+}
+.check-row-critical td:first-child {
+    border-left: 3px solid #f85149;
+}
+
+.check-severity {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #6e7681;
+    margin-top: 2px;
+}
+.check-evidence {
+    margin-top: 6px;
+}
+.check-evidence code {
+    display: inline-block;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font-size: 0.8rem;
+    color: #79c0ff;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.critical-issues {
+    background: rgba(248, 81, 73, 0.08);
+    border-left: 3px solid #f85149;
+    border-radius: 4px;
+    padding: 14px 18px;
+}
+.critical-issues .check-category-title {
+    color: #f85149;
+    border-bottom-color: rgba(248, 81, 73, 0.35);
+}

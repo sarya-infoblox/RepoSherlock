@@ -1,0 +1,134 @@
+# PR review checklist.
+#
+# This file is the single source of truth for what the PR Analyser checks.
+# Add, remove or reword a check here and restart — no code changes needed.
+#
+# Fields per check:
+#   id              stable machine key, returned in the JSON response
+#   name            short label shown in the UI
+#   description     what the reviewer should look for
+#   severity        critical | high | medium | low
+#   needs_full_repo optional; true when the check cannot be settled from a
+#                   diff alone, so the model is told to say so rather than guess
+
+categories:
+  - name: Security
+    severity_default: critical
+    checks:
+      - id: security_hardcoded_secrets
+        name: Hardcoded secrets
+        description: API keys, passwords, tokens embedded in code
+        severity: critical
+      - id: security_sql_injection
+        name: SQL injection / command injection risk
+        description: Unsanitized user input in SQL or shell commands
+        severity: critical
+      - id: security_sensitive_logging
+        name: Sensitive data in logs
+        description: PII, tokens, or passwords being logged
+        severity: high
+      - id: security_input_validation
+        name: Missing input validation
+        description: User-facing inputs not validated or sanitized
+        severity: high
+
+  - name: Bugs
+    severity_default: high
+    checks:
+      - id: bugs_null_reference
+        name: Null/None reference risks
+        description: Accessing properties on potentially null values
+        severity: high
+      - id: bugs_unhandled_exceptions
+        name: Unhandled exceptions
+        description: External calls (API, DB, file I/O) without error handling
+        severity: high
+      - id: bugs_missing_return
+        name: Missing return statements
+        description: Conditional branches that may not return a value
+        severity: medium
+        needs_full_repo: true
+      - id: bugs_resource_leaks
+        name: Resource leaks
+        description: Unclosed files, connections, or sockets
+        severity: medium
+        needs_full_repo: true
+
+  - name: Error Handling
+    severity_default: medium
+    checks:
+      - id: errors_empty_catch
+        name: Empty catch blocks
+        description: Errors caught and silently swallowed
+        severity: medium
+      - id: errors_missing_try_catch
+        name: Missing try/catch
+        description: API, DB, or file operations without error handling
+        severity: medium
+      - id: errors_missing_timeout
+        name: Missing timeout
+        description: HTTP or database calls with no timeout configured
+        severity: medium
+
+  - name: Testing
+    severity_default: medium
+    checks:
+      - id: testing_no_test_for_new_function
+        name: New function without test
+        description: New function or method added but no corresponding test
+        severity: medium
+        needs_full_repo: true
+      - id: testing_no_error_path_test
+        name: Missing error path test
+        description: No test for failure/error scenarios
+        severity: low
+
+  - name: Code Quality
+    severity_default: low
+    checks:
+      - id: quality_dead_code
+        name: Dead code or unused imports
+        description: Unreachable code or imports not used in this file
+        severity: low
+        needs_full_repo: true
+      - id: quality_debug_statements
+        name: Debug statements left in
+        description: console.log, print, debugger statements in production code
+        severity: low
+      - id: quality_hardcoded_values
+        name: Hardcoded values
+        description: Values that should be config or named constants
+        severity: low
+      - id: quality_function_too_large
+        name: Function doing too much
+        description: Single function handling multiple responsibilities
+        severity: low
+      - id: quality_duplicate_logic
+        name: Duplicate logic
+        description: Same code pattern repeated instead of shared function
+        severity: low
+        needs_full_repo: true
+      - id: quality_verbose_code
+        name: Verbose code
+        description: Code that can be simplified without changing flow, structure, meaning, or adding dependencies
+        severity: low
+      - id: quality_best_practices
+        name: Best practices violated
+        description: Language idioms not followed (e.g. manual loop vs comprehension, concat vs f-string, manual close vs context manager)
+        severity: low
+
+  - name: PR Hygiene
+    severity_default: low
+    checks:
+      - id: hygiene_commented_code
+        name: Commented-out code
+        description: Commented code blocks that should be removed
+        severity: low
+      - id: hygiene_pr_too_large
+        name: PR too large
+        description: Too many files or changes for a single review
+        severity: low
+      - id: hygiene_committed_secrets
+        name: Secrets in committed files
+        description: Credentials or secrets in committed config files
+        severity: critical

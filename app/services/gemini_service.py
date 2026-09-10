@@ -1,9 +1,12 @@
+import json
 import os
+import re
 
 from dotenv import load_dotenv
 
 import google.generativeai as genai
 
+from app.config import load_pr_checklist
 from app.services.vector_service import search_similar
 
 load_dotenv()
@@ -23,7 +26,7 @@ REQUEST_TIMEOUT = int(os.getenv("GEMINI_TIMEOUT", "120"))
 
 model = genai.GenerativeModel(MODEL_NAME)
 
-def ask_gemini(prompt: str) -> str:
+def ask_gemini(prompt: str, json_mode: bool = False) -> str:
     """
     Send a prompt to Gemini and get a response back.
     This is the core function everything else will use.
@@ -35,8 +38,12 @@ def ask_gemini(prompt: str) -> str:
     frontend shows as an error.
     """
     try:
+        # response_mime_type makes the API itself enforce JSON, which is far
+        # more reliable than asking the prompt nicely and parsing the result.
+        config = {"response_mime_type": "application/json"} if json_mode else None
         response = model.generate_content(
             prompt,
+            generation_config=config,
             request_options={"timeout": REQUEST_TIMEOUT},
         )
         return response.text
@@ -95,25 +102,120 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
 MAX_DIFF_CHARS = int(os.getenv("PR_MAX_DIFF_CHARS", "15000"))
 
 
+def _render_checklist(checklist: dict) -> str:
+    """Render the configured categories and checks as prompt text."""
+    lines = []
+    for category in checklist["categories"]:
+        lines.append(f"    {category['name']}")
+        for check in category["checks"]:
+            note = ""
+            if check.get("needs_full_repo"):
+                note = (" (NOTE: may need full repo to verify — mark"
+                        " NEEDS_FULL_REPO if you cannot confirm from diff alone)")
+            lines.append(
+                f"      - id: {check['id']}\n"
+                f"        {check['name']} — {check['description']}{note}"
+            )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _render_limitations(checklist: dict) -> str:
+    """List the checks a diff alone cannot settle, taken from the config."""
+    limited = [
+        f"    - {check['name']} ({check['description']})"
+        for category in checklist["categories"]
+        for check in category["checks"]
+        if check.get("needs_full_repo")
+    ]
+    return "\n".join(limited) if limited else "    (none configured)"
+
+
+def _parse_review_json(raw: str) -> dict | None:
+    """
+    Parse the model's reply as JSON, tolerating fenced output.
+
+    Returns None when the reply is not usable JSON, so the caller can fall
+    back to returning the raw text rather than failing the request.
+    """
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    # Some replies wrap the object in prose; take the outermost braces.
+    if not text.startswith("{"):
+        first, last = text.find("{"), text.rfind("}")
+        if first == -1 or last <= first:
+            return None
+        text = text[first:last + 1]
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+VALID_CHECK_STATUSES = {
+    "pass", "fail", "warning", "needs_full_repo", "not_applicable", "not_reported"
+}
+
+
+def _normalise_checks(parsed: dict, checklist: dict) -> list[dict]:
+    """
+    Rebuild the checks list from the config, keyed by id.
+
+    The model occasionally shifts fields between keys — one reply came back
+    with status=None and category="pass" — which would render as a garbage row.
+    Identity fields (name, category, severity) come from the config, which is
+    authoritative; only the model's judgement (status, evidence, message) is
+    taken from the reply. A check the model skipped is reported as
+    "not_reported" rather than quietly dropped or assumed to pass.
+    """
+    by_id = {}
+    for entry in parsed.get("checks") or []:
+        if isinstance(entry, dict) and entry.get("id"):
+            by_id[entry["id"]] = entry
+
+    normalised = []
+    for category in checklist["categories"]:
+        for check in category["checks"]:
+            reply = by_id.get(check["id"], {})
+            status = reply.get("status")
+            if status not in VALID_CHECK_STATUSES:
+                status = "not_reported"
+            normalised.append({
+                "id": check["id"],
+                "name": check["name"],
+                "category": category["name"],
+                "severity": check["severity"],
+                "status": status,
+                "evidence": str(reply.get("evidence") or ""),
+                "message": str(reply.get("message") or ""),
+            })
+    return normalised
+
+
 def analyse_pr(title: str, description: str, diff: str = "", files_changed: str = "") -> dict:
     """
     Takes a GitHub PR and returns a structured code review.
     This powers Feature 2 — PR Analyser.
 
-    The prompt enumerates every check rather than naming vague buckets, so
-    coverage is systematic instead of whatever the model volunteers. Checks
-    that cannot be settled from a diff alone are called out explicitly and the
-    model is told to say so rather than guess.
+    The checks come from app/config/pr_checklist.yml, not from this prompt, so
+    adding or removing one is a config edit plus a restart. The reply is JSON
+    rather than markdown so the UI can group, sort and highlight by severity
+    instead of re-parsing prose.
     """
     if len(diff) > MAX_DIFF_CHARS:
         diff = diff[:MAX_DIFF_CHARS] + "\n\n... [TRUNCATED — diff too large for full review] ..."
+
+    checklist = load_pr_checklist()
 
     prompt = f"""
     You are RepoSherlock — an expert AI code reviewer.
 
     Review the following Pull Request against the checklist below.
-    For EACH check, report: PASS / FAIL / NEEDS FULL REPO / NOT APPLICABLE
-    If FAIL, quote the specific line or pattern that triggered it.
+    Evaluate EVERY check. If a check fails, quote the specific line or pattern
+    that triggered it in the "evidence" field.
 
     PR TITLE: {title}
     PR DESCRIPTION: {description}
@@ -125,55 +227,15 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     CHECKLIST — evaluate every item
     ═══════════════════════════════════════════════
 
-    ## 1. Security
-    1.1 Hardcoded secrets (API keys, passwords, tokens in code)
-    1.2 SQL injection / command injection risk
-    1.3 Sensitive data being logged (PII, tokens, passwords)
-    1.4 Missing input validation on user-facing inputs
-
-    ## 2. Bugs
-    2.1 Null/None reference risks
-    2.2 Unhandled exceptions around external calls (API, DB, file I/O)
-    2.3 Missing return statements in conditional branches
-    2.4 Resource leaks (unclosed files, connections, sockets)
-
-    ## 3. Error Handling
-    3.1 Empty catch blocks (errors swallowed silently)
-    3.2 Missing try/catch around API, DB, or file operations
-    3.3 Missing timeout on HTTP or database calls
-
-    ## 4. Testing
-    4.1 New function added without a corresponding test
-    4.2 Missing error/failure path test
-
-    ## 5. Code Quality
-    5.1 Dead code or unused imports
-    5.2 Debug/console.log/print statements left in
-    5.3 Hardcoded values that should be config or constants
-    5.4 Function doing too many things (should be split)
-    5.5 Duplicate logic (same code repeated — should be a shared function)
-    5.6 Verbose code that can be simplified without changing flow, structure,
-        meaning, or adding dependencies
-    5.7 Language best practices violated (e.g. manual loop where list
-        comprehension works, string concat where f-string works,
-        manual close where context manager works)
-
-    ## 6. PR Hygiene
-    6.1 Commented-out code that should be removed
-    6.2 PR too large (estimate from files changed and diff size)
-    6.3 Secrets or credentials in committed files
-
+{_render_checklist(checklist)}
     ═══════════════════════════════════════════════
     IMPORTANT LIMITATIONS — be honest about these
     ═══════════════════════════════════════════════
 
     You are reviewing ONLY the diff, not the full codebase. For these checks,
-    if you cannot verify from the diff alone, mark as NEEDS FULL REPO:
-    - Unused imports (may be used in other files)
-    - Duplicate code (may duplicate code in other files)
-    - Resource leaks (may be handled outside the diff)
-    - Missing return statements (may exist outside the diff)
-    - New function without test (test may exist in another file)
+    if you cannot verify from the diff alone, use status "needs_full_repo":
+
+{_render_limitations(checklist)}
 
     Do NOT guess or bluff on these. Say what you can see and what you cannot.
 
@@ -181,28 +243,51 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     RESPONSE FORMAT
     ═══════════════════════════════════════════════
 
-    ## Overall Recommendation
-    [One of: ✅ APPROVE / ⚠️ APPROVE WITH SUGGESTIONS / ❌ REQUEST CHANGES]
+    Return ONLY a JSON object. No markdown, no backticks, no preamble.
 
-    ## Checklist Results
-    [List every check by its number with its result and one-line reason]
+    {{
+      "summary": "2-3 sentence summary of what this PR does and what needs attention",
+      "overall_result": "APPROVE | APPROVE_WITH_SUGGESTIONS | REQUEST_CHANGES",
+      "checks": [
+        {{
+          "id": "the id given in the checklist above",
+          "name": "the check name",
+          "category": "the category name",
+          "status": "pass | fail | warning | needs_full_repo | not_applicable",
+          "severity": "critical | high | medium | low",
+          "evidence": "specific line or pattern, or empty string",
+          "message": "one line explanation"
+        }}
+      ],
+      "critical_issues": ["detailed description of each failing Security or Bugs check"],
+      "suggestions": ["specific improvement, with a code example where possible"],
+      "evidence_strength": "strong | moderate | weak",
+      "evidence_reason": "one line on how much of the change you could actually see"
+    }}
 
-    ## Critical Issues
-    [Any FAIL items from Security or Bugs — detail these]
-
-    ## Suggestions
-    [Specific improvements — code examples where possible]
-
-    ## Summary
-    [2-3 sentences: what this PR does well, what needs attention]
+    Include one entry in "checks" for every check in the checklist, using the
+    exact id given. Use the severity given in the checklist.
     """
 
-    result = ask_gemini(prompt)
+    raw = ask_gemini(prompt, json_mode=True)
+    parsed = _parse_review_json(raw)
+
+    if parsed is None:
+        # Backward-compatible shape: the UI renders a string as markdown.
+        return {
+            "title": title,
+            "review": raw,
+            "status": "reviewed",
+            "format": "markdown",
+        }
+
+    parsed["checks"] = _normalise_checks(parsed, checklist)
 
     return {
         "title": title,
-        "review": result,
-        "status": "reviewed"
+        "review": parsed,
+        "status": "reviewed",
+        "format": "json",
     }
 
 

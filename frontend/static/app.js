@@ -255,31 +255,13 @@ async function askDocs() {
 
         if (!response.ok) { showError("docs", data.detail); return; }
 
-        // Coverage badge — makes the three outcomes visible at a glance rather
-        // than only implied by the prose.
-        const badges = {
-            answered:         ['bg-success',   'Fully covered'],
-            partial_match:    ['bg-warning text-dark', 'Partially covered'],
-            no_relevant_docs: ['bg-secondary', 'Not covered'],
-            no_docs:          ['bg-secondary', 'No documents uploaded']
-        };
-        let html = "";
-        const badge = badges[data.status];
-        if (badge) {
-            html += `<div class="mb-3"><span class="badge ${badge[0]}">${badge[1]}</span></div>`;
-        }
+        let html = isStructuredAnswer(data.answer)
+            ? renderStructuredAnswer(data.answer)
+            : renderMarkdown(data.answer || "No answer generated");
 
-        // Show answer
-        html += renderMarkdown(data.answer || "No answer generated");
-
-        // Show sources
-        if (data.sources && data.sources.length > 0) {
-            html += '<div class="mt-3"><strong class="text-muted">Sources used:</strong><br>';
-            data.sources.forEach(s => {
-                html += `<span class="source-chip">${escapeHTML(s.source)} <span class="score">${s.score}</span></span>`;
-            });
-            html += '</div>';
-        }
+        // Sources come from Qdrant, never from the model. A model-authored
+        // citation list can name a document that was never retrieved.
+        html += renderRetrievedSources(data.sources);
 
         document.getElementById("docs-result").innerHTML = html;
         hideLoading("docs");
@@ -287,6 +269,48 @@ async function askDocs() {
     } catch (e) {
         showError("docs", e.message);
     }
+}
+
+const COVERAGE_META = {
+    fully_covered:     ["bg-success", "Fully covered"],
+    partially_covered: ["bg-warning text-dark", "Partially covered"],
+    not_covered:       ["bg-secondary", "Not covered"]
+};
+
+function isStructuredAnswer(answer) {
+    return answer && typeof answer === "object" && typeof answer.answer === "string";
+}
+
+function renderStructuredAnswer(a) {
+    const coverage = COVERAGE_META[a.coverage] || ["bg-secondary", String(a.coverage || "unknown")];
+    const strength = STRENGTH_META[a.evidence_strength] ||
+                     ["bg-secondary", `Evidence: ${a.evidence_strength || "unknown"}`];
+
+    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">';
+    html += `<span class="badge ${coverage[0]}">${escapeHTML(coverage[1])}</span>`;
+    html += `<span class="badge ${strength[0]}">${escapeHTML(strength[1])}</span>`;
+    html += "</div>";
+
+    const notes = [a.coverage_detail, a.evidence_reason].filter(Boolean);
+    if (notes.length) {
+        html += `<p class="text-muted small mb-3">${escapeHTML(notes.join(" · "))}</p>`;
+    }
+
+    // The answer may contain markdown, so it goes through the renderer.
+    html += renderMarkdown(a.answer || "");
+    return html;
+}
+
+function renderRetrievedSources(sources) {
+    if (!Array.isArray(sources) || !sources.length) return "";
+    let html = '<div class="mt-3"><strong class="text-muted small">Retrieved from:</strong><br>';
+    sources.slice(0, 3).forEach(s => {
+        html += `<span class="source-chip">${escapeHTML(s.source)} <span class="score">${s.score}</span></span>`;
+    });
+    if (sources.length > 3) {
+        html += `<span class="text-muted small ms-2">+${sources.length - 3} more</span>`;
+    }
+    return html + "</div>";
 }
 
 async function loadDocStatus() {
@@ -569,11 +593,50 @@ function escapeHTML(value) {
     return div.innerHTML;
 }
 
-// Reports quote GitHub issue bodies and code diffs written by third parties.
-// marked emits raw HTML by default, so a crafted issue body could inject
-// script into this page. Strip tags before rendering the markdown.
+// Reports quote GitHub issue bodies, diffs and documentation written by third
+// parties, and marked emits raw HTML, so a crafted body could inject script.
+//
+// Sanitise AFTER parsing, not before. Escaping the markdown first turned
+// legitimate text like <grid-master> into a literal &lt;grid-master&gt; in the
+// output, because marked escapes the ampersand of an existing entity again.
+const ALLOWED_TAGS = new Set([
+    "P","BR","HR","EM","STRONG","DEL","CODE","PRE","BLOCKQUOTE",
+    "UL","OL","LI","H1","H2","H3","H4","H5","H6",
+    "TABLE","THEAD","TBODY","TR","TH","TD","SPAN","DIV","A"
+]);
+
+function sanitizeNode(node) {
+    for (const child of Array.from(node.children)) {
+        if (!ALLOWED_TAGS.has(child.tagName)) {
+            // Re-serialise as literal text so <grid-master> in prose survives
+            // as visible text instead of vanishing as an unknown element.
+            const inner = child.textContent || "";
+            const tag = child.tagName.toLowerCase();
+            child.replaceWith(document.createTextNode(`<${tag}>${inner}`));
+            continue;
+        }
+        for (const attr of Array.from(child.attributes)) {
+            const name = attr.name.toLowerCase();
+            const value = (attr.value || "").trim().toLowerCase();
+            const unsafeHref = (name === "href" || name === "src") &&
+                               !/^(https?:|mailto:|#|\/)/.test(value);
+            if (name.startsWith("on") || unsafeHref) {
+                child.removeAttribute(attr.name);
+            }
+        }
+        sanitizeNode(child);
+    }
+}
+
 function renderMarkdown(markdown) {
-    return marked.parse(escapeHTML(markdown));
+    const html = marked.parse(markdown === undefined || markdown === null
+        ? "" : String(markdown));
+    // DOMParser builds an inert document: no scripts run, no resources load,
+    // so an <img onerror> never fires. Assigning this HTML to a live
+    // element's innerHTML first would execute the handler before sanitising.
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    sanitizeNode(doc.body);
+    return doc.body.innerHTML;
 }
 
 function showLoading(section) {

@@ -338,6 +338,33 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
 RELEVANCE_FLOOR = float(os.getenv("RAG_RELEVANCE_FLOOR", "0.15"))
 
 
+COVERAGE_TO_STATUS = {
+    "fully_covered": "answered",
+    "partially_covered": "partial_match",
+    "not_covered": "no_relevant_docs",
+}
+
+
+def _suggest_evidence_strength(chunks: list[dict]) -> str:
+    """
+    Strength implied by retrieval alone: how many usable passages there are
+    and how well they scored.
+
+    The model cannot see similarity scores, so left to itself it would be
+    guessing at a rule stated in terms of them. This computes the mechanical
+    part and passes it in; the model may still downgrade it after reading the
+    passages, since "tangentially related" is a judgement about content.
+    """
+    if not chunks:
+        return "weak"
+    top = max(c["score"] for c in chunks)
+    if len(chunks) >= 3 and top >= 0.30:
+        return "strong"
+    if len(chunks) >= 1 and top >= RELEVANCE_FLOOR:
+        return "moderate"
+    return "weak"
+
+
 def ask_docs(question: str) -> dict:
     """
     This is RAG in action.
@@ -354,6 +381,10 @@ def ask_docs(question: str) -> dict:
                          the reply says what IS covered and what is missing
     - no_relevant_docs   nothing retrieved clears RELEVANCE_FLOOR, so there is
                          nothing to reason over and Gemini is not called
+
+    Sources are reported from Qdrant only. The model is not asked to cite,
+    because a model-authored source list can name a document that was never
+    retrieved, and there is no way to tell that apart from a real citation.
     """
     # Step 1 — Retrieve relevant chunks
     relevant_chunks = search_similar(question, top_k=5)
@@ -361,9 +392,16 @@ def ask_docs(question: str) -> dict:
     if not relevant_chunks:
         return {
             "question": question,
-            "answer": "No documents uploaded yet. Please upload documents first.",
+            "answer": {
+                "answer": "No documents uploaded yet. Please upload documents first.",
+                "coverage": "not_covered",
+                "coverage_detail": "The index is empty.",
+                "evidence_strength": "weak",
+                "evidence_reason": "No documents have been indexed.",
+            },
             "sources": [],
-            "status": "no_docs"
+            "status": "no_docs",
+            "format": "json",
         }
 
     # Drop chunks that are not about the subject at all. Retrieval always
@@ -375,19 +413,25 @@ def ask_docs(question: str) -> dict:
         best = max(c["score"] for c in relevant_chunks)
         return {
             "question": question,
-            "answer": (
-                "## Answer\n"
-                "Nothing in the uploaded documents is related to this question. "
-                "The closest passage scored "
-                f"{best:.2f} similarity, which is below the relevance floor of "
-                f"{RELEVANCE_FLOOR:.2f}, so there is no basis for an answer here.\n\n"
-                "## Sources Used\n"
-                "None — no passage was relevant enough to cite.\n\n"
-                "## Confidence\n"
-                "High — the corpus does not cover this subject."
-            ),
+            "answer": {
+                "answer": (
+                    "Nothing in the uploaded documents is related to this "
+                    f"question. The closest passage scored {best:.2f} "
+                    f"similarity, below the relevance floor of "
+                    f"{RELEVANCE_FLOOR:.2f}, so there is no basis for an "
+                    "answer here."
+                ),
+                "coverage": "not_covered",
+                "coverage_detail": "The indexed documents do not cover this subject.",
+                "evidence_strength": "weak",
+                "evidence_reason": (
+                    f"Best similarity {best:.2f} is below the floor of "
+                    f"{RELEVANCE_FLOOR:.2f}."
+                ),
+            },
             "sources": relevant_chunks,
-            "status": "no_relevant_docs"
+            "status": "no_relevant_docs",
+            "format": "json",
         }
 
     # Step 2 — Build context from chunks
@@ -396,66 +440,94 @@ def ask_docs(question: str) -> dict:
         for chunk in usable
     ])
 
+    # Retrieval facts, so the strength rule is applied to real numbers.
+    scores = ", ".join(f"{c['source']} at {c['score']:.2f}" for c in usable)
+    suggested = _suggest_evidence_strength(usable)
+
     # Step 3 — Ask Gemini with context
     prompt = f"""
     You are RepoSherlock — an AI documentation assistant.
 
     Answer the user's question using ONLY the documentation provided below.
-    Do NOT make up information. Always cite which document you used.
+    Do NOT make up information.
 
-    Judge how well the documentation covers the question, and answer in the
-    matching way:
+    Judge how well the documentation covers the question:
 
-    1. FULLY COVERED — the documentation answers the question. Answer it.
-
-    2. PARTIALLY COVERED — the documentation is about this subject but does
-       not answer this specific question. Do NOT say you found nothing. Say
-       what the documentation DOES cover, then state plainly what is missing.
-       For example: "The documentation explains how to create a DNS A record
-       via the WAPI using curl and JSON, but it contains no information about
-       doing this with Terraform."
-
-    3. NOT COVERED — the documentation is unrelated to the question. Say:
-       "I could not find this in the uploaded documents."
+    fully_covered      the documentation answers the question
+    partially_covered  the documentation is about this subject but does not
+                       answer this specific question. Do NOT say you found
+                       nothing. Say what the documentation DOES cover, then
+                       state plainly what is missing. For example: "The
+                       documentation explains how to create a DNS A record via
+                       the WAPI using curl and JSON, but it contains no
+                       information about doing this with Terraform."
+    not_covered        the documentation is unrelated to the question
 
     Never describe a partially covered question as not covered. Finding
     related material and identifying the specific gap is the useful answer.
+
+    ═══════════════════════════════════════════════
+    EVIDENCE STRENGTH
+    ═══════════════════════════════════════════════
+
+    {len(usable)} passage(s) were retrieved: {scores}
+
+    strong    3 or more relevant passages with high similarity
+    moderate  1 to 2 relevant passages
+    weak      the passages are only tangentially related to the question
+
+    On those retrieval numbers the strength is "{suggested}". Use that unless
+    the passages are only tangentially related to what was asked, in which
+    case say "weak" and explain why in evidence_reason.
 
     DOCUMENTATION:
     {context}
 
     USER QUESTION: {question}
 
-    Respond in this format:
+    ═══════════════════════════════════════════════
+    RESPONSE FORMAT
+    ═══════════════════════════════════════════════
 
-    ## Answer
-    [Your answer, following the coverage rules above]
+    Return ONLY a JSON object. No backticks, no preamble.
 
-    ## Sources Used
-    [Which documents/sections you used]
+    {{
+      "answer": "the answer text; markdown formatting is allowed here",
+      "coverage": "fully_covered | partially_covered | not_covered",
+      "coverage_detail": "one line on what is present and what is missing",
+      "evidence_strength": "strong | moderate | weak",
+      "evidence_reason": "one line on why this strength level"
+    }}
 
-    ## Coverage
-    [One of: Fully covered / Partially covered / Not covered — plus one line
-    saying what is present and what, if anything, is missing]
-
-    ## Confidence
-    [High/Medium/Low — with reason]
+    Do NOT include a list of sources. The application reports the retrieved
+    documents itself, from the search index.
     """
 
-    answer = ask_gemini(prompt)
+    raw = ask_gemini(prompt, json_mode=True)
+    parsed = _parse_review_json(raw)
 
-    # Let the model's own coverage verdict drive the status the UI reads.
-    lowered = answer.lower()
-    if "partially covered" in lowered:
-        status = "partial_match"
-    elif "not covered" in lowered or "could not find this" in lowered:
-        status = "no_relevant_docs"
-    else:
-        status = "answered"
+    if parsed is None:
+        # Backward-compatible shape: the UI renders a string as markdown.
+        return {
+            "question": question,
+            "answer": raw,
+            "sources": usable,
+            "status": "answered",
+            "format": "markdown",
+        }
+
+    coverage = parsed.get("coverage")
+    if coverage not in COVERAGE_TO_STATUS:
+        coverage = "fully_covered"
+        parsed["coverage"] = coverage
+    if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
+        parsed["evidence_strength"] = suggested
+    parsed["answer"] = str(parsed.get("answer") or "")
 
     return {
         "question": question,
-        "answer": answer,
+        "answer": parsed,
         "sources": usable,
-        "status": status
+        "status": COVERAGE_TO_STATUS[coverage],
+        "format": "json",
     }

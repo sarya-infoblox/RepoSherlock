@@ -54,8 +54,23 @@ Statuses: `pass` · `fail` · `warning` · `needs_full_repo` · `not_applicable`
 ### 📚 Doc Assistant (RAG)
 Upload your documentation (PDF, Markdown, text files). Ask questions in natural language. RepoSherlock finds the most relevant sections and answers grounded in your actual docs — no hallucination.
 
-Answers distinguish three outcomes instead of a binary found/not-found, and the
-UI badges which one applied:
+Answers report coverage and evidence strength, and cite **only** the documents
+Qdrant actually retrieved — the model is never asked for a source list, because
+a model-authored citation can name a document that was never retrieved and
+there is no way to tell that apart from a real one.
+
+| Evidence strength | Basis |
+|-------------------|-------|
+| `strong` | 3+ passages retrieved, top similarity >= 0.30 |
+| `moderate` | 1-2 passages, or lower similarity above the floor |
+| `weak` | Passages only tangentially related |
+
+Retrieval counts and scores are passed into the prompt, since the model cannot
+see similarity scores and would otherwise be guessing at a rule defined in
+terms of them.
+
+Coverage distinguishes three outcomes instead of a binary found/not-found, and
+the UI badges which one applied:
 
 | Badge | Meaning |
 |-------|---------|

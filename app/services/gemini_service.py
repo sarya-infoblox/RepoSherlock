@@ -27,6 +27,12 @@ def ask_gemini(prompt: str) -> str:
     """
     Send a prompt to Gemini and get a response back.
     This is the core function everything else will use.
+
+    Raises rather than returning the error as text. Returning
+    "Gemini error: ..." made an outage indistinguishable from a real answer:
+    the caller wrapped it in {"status": "reviewed"} and the UI rendered it as
+    a report, complete with headings. Raising surfaces it as a 500 that the
+    frontend shows as an error.
     """
     try:
         response = model.generate_content(
@@ -35,7 +41,7 @@ def ask_gemini(prompt: str) -> str:
         )
         return response.text
     except Exception as e:
-        return f"Gemini error: {str(e)}"
+        raise RuntimeError(f"Gemini API failed: {str(e)}")
 
 
 def investigate_issue(title: str, description: str, logs: str = "") -> dict:
@@ -81,55 +87,114 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
         "status": "investigated"
     }
 
+# Truncation happens here, at the point the prompt is built, because this is
+# the only choke point both paths pass through: a diff fetched from GitHub and
+# a diff pasted by hand into the UI. Capping only at fetch time left manual
+# input unbounded. GITHUB_MAX_DIFF_CHARS still bounds the API response body;
+# this bounds what reaches the model.
+MAX_DIFF_CHARS = int(os.getenv("PR_MAX_DIFF_CHARS", "15000"))
+
+
 def analyse_pr(title: str, description: str, diff: str = "", files_changed: str = "") -> dict:
     """
     Takes a GitHub PR and returns a structured code review.
     This powers Feature 2 — PR Analyser.
-    """
-    prompt = f"""
-    You are RepoSherlock — an expert AI code reviewer and engineering investigator.
 
-    Review the following GitHub Pull Request thoroughly and provide a structured review report.
+    The prompt enumerates every check rather than naming vague buckets, so
+    coverage is systematic instead of whatever the model volunteers. Checks
+    that cannot be settled from a diff alone are called out explicitly and the
+    model is told to say so rather than guess.
+    """
+    if len(diff) > MAX_DIFF_CHARS:
+        diff = diff[:MAX_DIFF_CHARS] + "\n\n... [TRUNCATED — diff too large for full review] ..."
+
+    prompt = f"""
+    You are RepoSherlock — an expert AI code reviewer.
+
+    Review the following Pull Request against the checklist below.
+    For EACH check, report: PASS / FAIL / NEEDS FULL REPO / NOT APPLICABLE
+    If FAIL, quote the specific line or pattern that triggered it.
 
     PR TITLE: {title}
-
     PR DESCRIPTION: {description}
-
-    FILES CHANGED:
-    {files_changed if files_changed else "Not provided"}
-
+    FILES CHANGED: {files_changed if files_changed else "Not provided"}
     CODE DIFF:
     {diff if diff else "No diff provided"}
 
-    Respond in this exact format:
+    ═══════════════════════════════════════════════
+    CHECKLIST — evaluate every item
+    ═══════════════════════════════════════════════
 
-    ## PR Summary
-    [2-3 lines summarising what this PR does]
+    ## 1. Security
+    1.1 Hardcoded secrets (API keys, passwords, tokens in code)
+    1.2 SQL injection / command injection risk
+    1.3 Sensitive data being logged (PII, tokens, passwords)
+    1.4 Missing input validation on user-facing inputs
+
+    ## 2. Bugs
+    2.1 Null/None reference risks
+    2.2 Unhandled exceptions around external calls (API, DB, file I/O)
+    2.3 Missing return statements in conditional branches
+    2.4 Resource leaks (unclosed files, connections, sockets)
+
+    ## 3. Error Handling
+    3.1 Empty catch blocks (errors swallowed silently)
+    3.2 Missing try/catch around API, DB, or file operations
+    3.3 Missing timeout on HTTP or database calls
+
+    ## 4. Testing
+    4.1 New function added without a corresponding test
+    4.2 Missing error/failure path test
+
+    ## 5. Code Quality
+    5.1 Dead code or unused imports
+    5.2 Debug/console.log/print statements left in
+    5.3 Hardcoded values that should be config or constants
+    5.4 Function doing too many things (should be split)
+    5.5 Duplicate logic (same code repeated — should be a shared function)
+    5.6 Verbose code that can be simplified without changing flow, structure,
+        meaning, or adding dependencies
+    5.7 Language best practices violated (e.g. manual loop where list
+        comprehension works, string concat where f-string works,
+        manual close where context manager works)
+
+    ## 6. PR Hygiene
+    6.1 Commented-out code that should be removed
+    6.2 PR too large (estimate from files changed and diff size)
+    6.3 Secrets or credentials in committed files
+
+    ═══════════════════════════════════════════════
+    IMPORTANT LIMITATIONS — be honest about these
+    ═══════════════════════════════════════════════
+
+    You are reviewing ONLY the diff, not the full codebase. For these checks,
+    if you cannot verify from the diff alone, mark as NEEDS FULL REPO:
+    - Unused imports (may be used in other files)
+    - Duplicate code (may duplicate code in other files)
+    - Resource leaks (may be handled outside the diff)
+    - Missing return statements (may exist outside the diff)
+    - New function without test (test may exist in another file)
+
+    Do NOT guess or bluff on these. Say what you can see and what you cannot.
+
+    ═══════════════════════════════════════════════
+    RESPONSE FORMAT
+    ═══════════════════════════════════════════════
 
     ## Overall Recommendation
     [One of: ✅ APPROVE / ⚠️ APPROVE WITH SUGGESTIONS / ❌ REQUEST CHANGES]
-    [One line reason]
 
-    ## Confidence Score
-    [Percentage with one line reason]
+    ## Checklist Results
+    [List every check by its number with its result and one-line reason]
 
-    ## Bugs Found
-    [Bullet points — be specific with line references if diff is provided, or "None found"]
-
-    ## Security Issues
-    [Bullet points — or "None found"]
-
-    ## Performance Concerns
-    [Bullet points — or "None found"]
-
-    ## Missing Tests
-    [What tests should be added — or "Coverage looks adequate"]
-
-    ## Code Quality
-    [Comments on structure, naming, readability]
+    ## Critical Issues
+    [Any FAIL items from Security or Bugs — detail these]
 
     ## Suggestions
-    [Specific improvements the author should consider]
+    [Specific improvements — code examples where possible]
+
+    ## Summary
+    [2-3 sentences: what this PR does well, what needs attention]
     """
 
     result = ask_gemini(prompt)

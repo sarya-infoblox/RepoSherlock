@@ -1,0 +1,41 @@
+# ─── Secrets — never commit ──────────────────────────────────
+.env
+.env.*
+!.env.example
+*.key
+*.crt
+*.p12
+certs/*.pem
+
+# ─── Python ──────────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ─── Runtime data (regenerated, and may hold customer docs) ──
+data/vectorstore/*
+data/uploads/*.pdf
+data/uploads/*.txt
+data/uploads/*.md
+data/uploads/*.log
+!data/uploads/.gitkeep
+!data/vectorstore/.gitkeep
+qdrant_storage/
+
+# ─── Model / HF caches ───────────────────────────────────────
+.cache/
+*.safetensors
+*.bin
+
+# ─── OS / editor ─────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

@@ -153,6 +153,7 @@
                         <div class="spinner-border text-warning" role="status"></div>
                         <p class="mt-2 text-muted" id="inv-loading-text">Sherlock is investigating...</p>
                     </div>
+                    <div id="inv-notice"></div>
                     <div id="inv-result" class="result-panel"></div>
                     <div id="inv-postback" style="display:none;" class="mt-3">
                         <button class="btn btn-outline-success" onclick="publishToGitHub()">
@@ -232,6 +233,24 @@
                             <h5 class="mb-0"><i class="bi bi-gear"></i> Settings</h5>
                         </div>
                         <div class="card-body">
+                            <h6>GitHub Integration</h6>
+                            <div id="token-status" class="mb-3">
+                                <span class="text-muted small">Checking token status...</span>
+                            </div>
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="auto-post-toggle"
+                                       onchange="updateAutoPost()">
+                                <label class="form-check-label" for="auto-post-toggle">
+                                    Auto-publish reports to GitHub
+                                </label>
+                            </div>
+                            <div id="auto-post-warning" class="mb-2"></div>
+                            <p class="text-muted small">
+                                When off (default): you click "Publish to GitHub" after reviewing the report.<br>
+                                When on: investigating a GitHub URL posts the report to that issue or PR
+                                immediately. The manual button stays available either way.
+                            </p>
+                            <hr>
                             <h6>System Status</h6>
                             <div id="system-status">
                                 <button class="btn btn-outline-secondary btn-sm" onclick="checkHealth()">

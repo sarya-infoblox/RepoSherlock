@@ -67,6 +67,7 @@ function updateDetection() {
 async function runInvestigation() {
     const isURL = document.getElementById("inv-mode-url").checked;
     document.getElementById("inv-postback").style.display = "none";
+    document.getElementById("inv-notice").innerHTML = "";
 
     if (isURL) {
         await investigateFromURL();
@@ -114,6 +115,7 @@ async function investigateFromURL() {
 
         renderReview("inv", payload);
         showPublish(lastKind);
+        showAutoPostNotice(data);
     } catch (e) {
         showError("inv", e.message);
     }
@@ -372,6 +374,68 @@ async function loadDocStatus() {
 // ═══════════════════════════════════════════════════════
 // Settings
 // ═══════════════════════════════════════════════════════
+
+async function updateAutoPost() {
+    const checked = document.getElementById("auto-post-toggle").checked;
+    try {
+        const response = await fetch(`${API}/github/settings`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ auto_post: checked })
+        });
+        const data = await response.json();
+        renderTokenStatus(data.github_token_configured, data.auto_post);
+    } catch (e) {
+        console.error("Settings update failed:", e);
+    }
+}
+
+// A switch that causes public writes should say so when it cannot work.
+function renderTokenStatus(configured, autoPost) {
+    const statusDiv = document.getElementById("token-status");
+    const warnDiv = document.getElementById("auto-post-warning");
+
+    statusDiv.innerHTML = configured
+        ? '<span class="badge bg-success">Token configured</span>' +
+          '<span class="text-muted small ms-2">Publishing to GitHub is available</span>'
+        : '<span class="badge bg-secondary">No token</span>' +
+          '<span class="text-muted small ms-2">Add GITHUB_TOKEN to .env to enable publishing</span>';
+
+    warnDiv.innerHTML = (autoPost && !configured)
+        ? '<div class="alert alert-warning small py-2 mb-0">' +
+          '<i class="bi bi-exclamation-triangle"></i> Auto-publish is on but no token is ' +
+          'configured — nothing will be posted.</div>'
+        : "";
+}
+
+async function loadSettings() {
+    try {
+        const response = await fetch(`${API}/github/settings`);
+        const data = await response.json();
+        document.getElementById("auto-post-toggle").checked = Boolean(data.auto_post);
+        renderTokenStatus(data.github_token_configured, data.auto_post);
+    } catch (e) {
+        document.getElementById("token-status").innerHTML =
+            `<span class="text-danger small">${escapeHTML(e.message)}</span>`;
+    }
+}
+
+// Auto-post happens server-side, so the only signal the user gets is this.
+function showAutoPostNotice(data) {
+    const div = document.getElementById("inv-notice");
+    if (data.auto_posted) {
+        const link = data.auto_post_url
+            ? ` <a href="${escapeHTML(data.auto_post_url)}" target="_blank" class="alert-link">View comment</a>`
+            : "";
+        div.innerHTML = '<div class="alert alert-success small py-2">' +
+                        'Report auto-published to GitHub ✅' + link + "</div>";
+    } else if (data.auto_post_warning) {
+        div.innerHTML = '<div class="alert alert-warning small py-2">' +
+                        `<i class="bi bi-exclamation-triangle"></i> ${escapeHTML(data.auto_post_warning)}</div>`;
+    } else {
+        div.innerHTML = "";
+    }
+}
 
 async function checkHealth() {
     const div = document.getElementById("system-status");
@@ -676,5 +740,6 @@ function showError(section, message) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+    loadSettings();
     loadDocStatus();
 });

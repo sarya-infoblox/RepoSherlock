@@ -256,7 +256,34 @@ prompt, measured minutes apart with raw HTTP and none of this code involved:
 1.16s   ...   28.43s   ...   1.21s   ...   30.36s
 ```
 
-So a slow response is usually the API, not the app. What helps:
+So a slow response is usually the API, not the app — and you no longer have to
+take that on trust:
+
+- **Every response carries a `Server-Timing` header** splitting total, model and
+  app time. The UI prints it under each result: `Completed in 3.4s · model 3.1s,
+  app <0.1s`. Measured across endpoints, the app's own share is 2-37 ms.
+- **`GET /diagnostics`** probes each layer — embedding, vector search, and a
+  one-token model round trip — and says which is at fault. A one-token reply has
+  no generation cost, so whatever it takes is pure round-trip latency.
+
+```
+$ curl -s localhost:8000/diagnostics | jq '{embed_ms, vector_search_ms, model_roundtrip_ms, verdict}'
+{
+  "embed_ms": 72.9,
+  "vector_search_ms": 37.0,
+  "model_roundtrip_ms": 1838.9,
+  "verdict": "all layers healthy (model round trip 1839 ms)."
+}
+```
+
+Ruled out by measurement, so they need not be re-investigated: the
+TLS-inspecting proxy (host 1.4 s, container 1.4 s to the same endpoint), SDK
+overhead or hidden retries (SDK 3.78 s vs raw REST 3.87 s on an identical
+prompt), thinking tokens (`thoughtsTokenCount` absent), local CPU (embedding 93
+chunks takes 1.9 s), Qdrant (8 ms), chunking (under 10 ms), and rate limiting
+(12 rapid calls, all ~1.3 s, no 429s).
+
+What helps:
 
 - **Identical prompts are cached in memory** (`GEMINI_CACHE`, default on), so a
   repeated question returns in ~0.04 s instead of waiting again. Clear it from

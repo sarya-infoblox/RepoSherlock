@@ -98,7 +98,7 @@ async function investigateFromURL() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url: url })
-        });
+        }).then(noteServerTiming);
         const data = await response.json();
         if (!response.ok) { showError("inv", data.detail); return; }
 
@@ -155,7 +155,7 @@ async function investigateManual() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
-        });
+        }).then(noteServerTiming);
         const data = await response.json();
         if (!response.ok) { showError("inv", data.detail); return; }
 
@@ -257,7 +257,7 @@ async function askDocs() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question })
-        });
+        }).then(noteServerTiming);
         const data = await response.json();
 
         if (!response.ok) { showError("docs", data.detail); return; }
@@ -750,6 +750,29 @@ function renderMarkdown(markdown) {
     return doc.body.innerHTML;
 }
 
+// The server reports how its own time split via Server-Timing. Showing it
+// next to the wall clock answers "is this slow because of the app or the
+// model?" without anyone having to reproduce the problem.
+let lastServerTiming = null;
+
+function noteServerTiming(response) {
+    lastServerTiming = response.headers.get("Server-Timing");
+    return response;
+}
+
+function formatServerTiming() {
+    if (!lastServerTiming) return "";
+    const model = /model;dur=([\d.]+)/.exec(lastServerTiming);
+    const appTime = /app;dur=([\d.]+)/.exec(lastServerTiming);
+    if (!model) return "";
+    const modelS = Number(model[1]) / 1000;
+    const appS = appTime ? Number(appTime[1]) / 1000 : null;
+    if (modelS < 0.05) return " · served from cache";
+    let out = ` · model ${modelS.toFixed(1)}s`;
+    if (appS !== null) out += `, app ${appS < 0.1 ? "<0.1" : appS.toFixed(1)}s`;
+    return out;
+}
+
 // Measures what the user actually waited for: click through to rendered
 // output, not just the network call.
 function appendElapsed(section, startedAt) {
@@ -758,7 +781,7 @@ function appendElapsed(section, startedAt) {
     if (!target) return;
     target.insertAdjacentHTML(
         "beforeend",
-        `<div class="elapsed-time">Completed in ${seconds}s</div>`
+        `<div class="elapsed-time">Completed in ${seconds}s${formatServerTiming()}</div>`
     );
 }
 

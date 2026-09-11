@@ -1,5 +1,8 @@
 import hashlib
 import pathlib
+import time
+
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
@@ -7,7 +10,12 @@ from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse
 from app.routers import investigator, pr_analyser, doc_assistant, github_integration
 from app.services.error_handler import global_exception_handler
-from app.services.gemini_service import cache_stats, clear_cache
+from app.services.gemini_service import (
+    cache_stats,
+    clear_cache,
+    timing_reset,
+    timing_snapshot,
+)
 from app.services.github_service import has_token
 
 app = FastAPI(
@@ -18,6 +26,32 @@ app = FastAPI(
 
 # Return clean JSON for unhandled errors instead of a bare 500 / traceback
 app.add_exception_handler(Exception, global_exception_handler)
+
+
+@app.middleware("http")
+async def add_server_timing(request: Request, call_next):
+    """
+    Report where a request's time went, via the Server-Timing header.
+
+    The model call dominates and its latency varies by more than an order of
+    magnitude, so a slow response is ambiguous without the split: this makes
+    "the API took 28s" distinguishable from "the app is slow" without
+    reproducing anything.
+    """
+    bucket = timing_reset()
+    started = time.perf_counter()
+    response = await call_next(request)
+    total_ms = (time.perf_counter() - started) * 1000
+    # Read the same dict the handler mutated, not whatever this context holds.
+    model = timing_snapshot(bucket)
+    response.headers["Server-Timing"] = (
+        f"total;dur={total_ms:.1f}, "
+        f"model;dur={model['model_ms']:.1f}, "
+        f"app;dur={max(total_ms - model['model_ms'], 0):.1f}"
+    )
+    response.headers["X-Model-Calls"] = str(model["model_calls"])
+    response.headers["X-Model-Cache-Hits"] = str(model["cache_hits"])
+    return response
 
 # Serve static files (CSS, JS)
 app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
@@ -62,6 +96,61 @@ async def home(request: Request):
     return templates.TemplateResponse(
         request, "index.html", {"asset_version": _asset_version()}
     )
+
+
+@app.get("/diagnostics")
+async def diagnostics():
+    """
+    Probe each layer so a slow session can be attributed without guesswork.
+
+    Runs a one-token model call, an embedding, and a vector search, and
+    reports each in milliseconds. A one-token reply has no meaningful
+    generation cost, so whatever it takes is round-trip latency.
+    """
+    from app.services.gemini_service import ask_gemini, clear_cache as _clear
+    from app.services.vector_service import embedder, get_collection_info, search_similar
+
+    out = {}
+
+    t = time.perf_counter()
+    try:
+        embedder.encode("latency probe")
+        out["embed_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    except Exception as exc:
+        out["embed_error"] = str(exc)[:200]
+
+    t = time.perf_counter()
+    try:
+        search_similar("latency probe", top_k=5)
+        out["vector_search_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    except Exception as exc:
+        out["vector_search_error"] = str(exc)[:200]
+
+    # Bypass the cache, or the probe measures a dict lookup.
+    t = time.perf_counter()
+    try:
+        ask_gemini(f"Reply with the single word OK. probe={time.time()}")
+        out["model_roundtrip_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    except Exception as exc:
+        out["model_error"] = str(exc)[:200]
+
+    out["model"] = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    out["vector_db"] = get_collection_info()
+    out["response_cache"] = cache_stats()
+
+    probe = out.get("model_roundtrip_ms")
+    if probe is None:
+        out["verdict"] = "model call failed — see model_error"
+    elif probe > 10000:
+        out["verdict"] = (
+            f"the Gemini API is slow right now ({probe/1000:.1f}s for a one-token "
+            "reply). Nothing local will fix this; try a different GEMINI_MODEL."
+        )
+    elif probe > 4000:
+        out["verdict"] = f"the Gemini API is sluggish ({probe/1000:.1f}s for one token)."
+    else:
+        out["verdict"] = f"all layers healthy (model round trip {probe:.0f} ms)."
+    return out
 
 
 @app.post("/cache/clear")

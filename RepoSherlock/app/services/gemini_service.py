@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import re
+import time
+from contextvars import ContextVar
 from collections import OrderedDict
 
 from dotenv import load_dotenv
@@ -38,6 +40,43 @@ CACHE_MAX_ENTRIES = int(os.getenv("GEMINI_CACHE_SIZE", "128"))
 _response_cache: "OrderedDict[str, str]" = OrderedDict()
 
 
+# Per-request timing. The dominant cost is the model call and its latency
+# swings by more than an order of magnitude, so "it was slow" is only useful
+# alongside which part was slow.
+#
+# A ContextVar holding a mutable dict, not threading.local: middleware runs on
+# the event loop while a sync endpoint runs in a threadpool thread, so a
+# thread-local set in the middleware is invisible to the handler. The context
+# is copied into the worker thread, and because the value is the same dict
+# object, what the handler records is visible to the middleware afterwards.
+_timing: ContextVar[dict] = ContextVar("gemini_timing")
+
+
+def timing_reset() -> dict:
+    bucket = {"model_ms": 0.0, "calls": 0, "cache_hits": 0}
+    _timing.set(bucket)
+    return bucket
+
+
+def timing_snapshot(bucket: dict | None = None) -> dict:
+    data = bucket if bucket is not None else _timing.get(None) or {}
+    return {
+        "model_ms": round(data.get("model_ms", 0.0), 1),
+        "model_calls": data.get("calls", 0),
+        "cache_hits": data.get("cache_hits", 0),
+    }
+
+
+def _record(elapsed_s: float, cached: bool) -> None:
+    data = _timing.get(None)
+    if data is None:
+        return
+    data["model_ms"] = data.get("model_ms", 0.0) + elapsed_s * 1000
+    data["calls"] = data.get("calls", 0) + 1
+    if cached:
+        data["cache_hits"] = data.get("cache_hits", 0) + 1
+
+
 def cache_stats() -> dict:
     return {
         "enabled": CACHE_ENABLED,
@@ -71,8 +110,10 @@ def ask_gemini(prompt: str, json_mode: bool = False) -> str:
         hit = _response_cache.get(key)
         if hit is not None:
             _response_cache.move_to_end(key)
+            _record(0.0, cached=True)
             return hit
 
+    started = time.perf_counter()
     try:
         # response_mime_type makes the API itself enforce JSON, which is far
         # more reliable than asking the prompt nicely and parsing the result.
@@ -83,7 +124,9 @@ def ask_gemini(prompt: str, json_mode: bool = False) -> str:
             request_options={"timeout": REQUEST_TIMEOUT},
         )
         text = response.text
+        _record(time.perf_counter() - started, cached=False)
     except Exception as e:
+        _record(time.perf_counter() - started, cached=False)
         # Failures are never cached: a transient outage must not become a
         # permanent wrong answer for that prompt.
         raise RuntimeError(f"Gemini API failed: {str(e)}")

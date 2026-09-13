@@ -298,8 +298,18 @@ function buildPrEditor(review) {
         if (check.evidence) {
             html += `<small class="text-muted d-block mt-1">${escapeHTML(check.evidence)}</small>`;
         }
+        html += '<label class="form-label small text-muted mt-2 mb-1">Suggested fix</label>';
+        html += '<textarea class="form-control pub-fix" rows="2">' +
+                escapeHTML(check.suggested_fix || "") + "</textarea>";
         html += "</div></div>";
     });
+
+    const recs = review.recommendations || review.suggestions || [];
+    html += listSection("Recommendations", "recommendations", recs);
+
+    html += '<div class="mb-3"><label class="form-label fw-bold">Merge recommendation</label>' +
+            '<textarea class="form-control" id="pub-merge" rows="2">' +
+            escapeHTML(review.merge_recommendation || "") + "</textarea></div>";
 
     html += notesSection();
     return html;
@@ -398,12 +408,18 @@ function confirmPublish() {
             if (original && message !== String(original.message || "").trim()) {
                 anyMessageChanged = true;
             }
+            const fixField = card.querySelector(".pub-fix");
+            const fix = fixField ? fixField.value.trim() : "";
+            if (original && fix !== String(original.suggested_fix || "").trim()) {
+                anyMessageChanged = true;
+            }
             kept.push({
                 name: card.dataset.name,
                 severity: card.dataset.severity,
                 status: card.dataset.status,
                 evidence: card.dataset.evidence,
-                message
+                message,
+                suggested_fix: fix
             });
         });
 
@@ -411,17 +427,29 @@ function confirmPublish() {
             || summary !== String(review.summary || "").trim()
             || overall !== review.overall_result;
 
+        const recs = readList("recommendations");
+        const mergeRec = document.getElementById("pub-merge").value.trim();
+        const originalRecs = review.recommendations || review.suggestions || [];
+        edited = edited || !sameList(originalRecs, recs)
+            || mergeRec !== String(review.merge_recommendation || "").trim();
+
         const lines = ["## Overall Recommendation", "", overall.replace(/_/g, " "), ""];
         if (summary) lines.push("## Summary", "", summary, "");
         if (kept.length) {
             lines.push("## Findings", "");
             kept.forEach(f => {
-                lines.push(`- **${f.name}** (${f.severity}) — ${f.status}` +
-                           (f.message ? `: ${f.message}` : "") +
-                           (f.evidence ? ` \`${f.evidence.replace(/\|/g, "\\|")}\`` : ""));
+                lines.push("- **" + f.name + "** (" + f.severity + ") \u2014 " + f.status +
+                           (f.message ? ": " + f.message : "") +
+                           (f.evidence ? " `" + f.evidence.replace(/\|/g, "\\|") + "`" : ""));
+                if (f.suggested_fix) lines.push("  > Suggested fix: " + f.suggested_fix);
             });
             lines.push("");
         }
+        lines.push("## Recommendations", "");
+        if (recs.length) recs.forEach(rec => lines.push("- " + rec));
+        else lines.push("No changes required.");
+        lines.push("");
+        if (mergeRec) lines.push("## Merge Recommendation", "", mergeRec, "");
         markdown = lines.join("\n");
 
     } else {
@@ -762,11 +790,18 @@ function renderFindingCard(check) {
     const icon = check.status === "warning" ? "\u26a0" : "\u2715";
     const colour = SEVERITY_COLOUR[severity] || "bg-secondary";
 
+    const iconClass = check.status === "fail" ? "text-danger" : "text-warning";
+
     let html = `<div class="finding-card finding-${escapeAttr(severity)}">`;
     html += '<div class="finding-header">';
-    html += `<span class="finding-icon">${icon}</span>`;
+    html += `<span class="finding-icon ${iconClass}">${icon}</span>`;
     html += `<strong>${escapeHTML(check.name)}</strong>`;
     html += `<span class="badge ${colour}">${escapeHTML(severity)}</span>`;
+    // Only on findings, never on check rows: it marks a result proved by
+    // pattern matching rather than judged by a model.
+    if (check.source === "deterministic") {
+        html += ' <span class="badge bg-secondary" title="Static analysis">\u26a1</span>';
+    }
     html += "</div>";
     if (check.evidence) {
         html += `<div class="finding-evidence">${escapeHTML(check.evidence)}</div>`;
@@ -776,12 +811,16 @@ function renderFindingCard(check) {
     }
     if (check.suggested_fix) {
         html += '<div class="suggested-fix">';
+        html += '<div class="d-flex justify-content-between align-items-start">';
         html += '<small class="text-muted">Suggested fix:</small>';
-        html += `<pre>${escapeHTML(check.suggested_fix)}</pre>`;
         // The text travels in a data attribute, never interpolated into an
-        // onclick: a fix string is model output and routinely contains quotes.
-        html += '<button class="btn btn-sm btn-outline-secondary copy-fix" type="button" ' +
-                `data-fix="${escapeAttr(check.suggested_fix)}">Copy fix</button>`;
+        // onclick: a fix string is model output and routinely contains quotes,
+        // and escapeAttr's &#39; is decoded back to ' before JS parses it.
+        html += '<button class="btn btn-sm p-0 copy-fix copy-icon" type="button" ' +
+                `title="Copy fix" data-fix="${escapeAttr(check.suggested_fix)}">` +
+                '<i class="bi bi-clipboard"></i></button>';
+        html += "</div>";
+        html += `<pre>${escapeHTML(check.suggested_fix)}</pre>`;
         html += "</div>";
     }
     return html + "</div>";
@@ -855,12 +894,13 @@ function toggleCheckDetails(button) {
 }
 
 function copyFix(button, text) {
+    const icon = button.querySelector("i");
     navigator.clipboard.writeText(text).then(() => {
-        button.textContent = "Copied \u2713";
-        setTimeout(() => { button.textContent = "Copy fix"; }, 2000);
+        icon.className = "bi bi-clipboard-check text-success";
+        setTimeout(() => { icon.className = "bi bi-clipboard"; }, 2000);
     }).catch(() => {
-        button.textContent = "Copy failed";
-        setTimeout(() => { button.textContent = "Copy fix"; }, 2000);
+        icon.className = "bi bi-clipboard-x text-danger";
+        setTimeout(() => { icon.className = "bi bi-clipboard"; }, 2000);
     });
 }
 
@@ -881,26 +921,55 @@ function renderStructuredReview(r) {
         html += `<p class="text-muted small mb-3">${escapeHTML(r.evidence_reason)}</p>`;
     }
 
-    // Findings lead, and only exist when there is something to say. An empty
-    // "Findings (0)" box is worse than no box.
+    // ── Findings ───────────────────────────────────────────────────────
+    // Stated either way: silence about blocking issues is indistinguishable
+    // from a reviewer that never looked.
     const findings = checks.filter(c => c.status === "fail" || c.status === "warning");
+    html += '<div class="review-section">';
+    html += '<div class="section-label">Findings</div>';
     if (findings.length) {
         const order = { critical: 0, high: 1, medium: 2, low: 3 };
         findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
-        html += '<h3 class="check-category-title">Findings</h3>';
         findings.forEach(c => { html += renderFindingCard(c); });
+    } else {
+        html += '<p class="section-body text-success mb-0">\u2713 No blocking issues found.</p>';
     }
+    html += "</div>";
 
-    if (Array.isArray(r.suggestions) && r.suggestions.length) {
-        html += '<div class="mb-4 mt-3"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
-        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
-        html += "</ul></div>";
-    }
-
-    html += '<h3 class="check-category-title mt-4">Checks</h3>';
+    // ── Checks (unchanged) ─────────────────────────────────────────────
+    html += '<div class="review-section">';
+    html += '<div class="section-label">Checks</div>';
     html += '<div class="category-summary-list">' + renderCategorySummary(checks) + "</div>";
     html += '<button class="toggle-details" type="button" id="toggle-details-btn">\u25bc Show details</button>';
     html += '<div id="check-details" style="display:none;">' + renderCheckDetails(checks) + "</div>";
+    html += "</div>";
+
+    // ── Recommendations ────────────────────────────────────────────────
+    // "suggestions" is the pre-rename key; a cached reply still renders.
+    const recs = r.recommendations || r.suggestions || [];
+    html += '<div class="review-section">';
+    html += '<div class="section-label">Recommendations</div>';
+    if (recs.length) {
+        recs.forEach(rec => {
+            html += `<div class="rec-item">\u2022 ${escapeHTML(rec)}</div>`;
+        });
+    } else {
+        html += '<p class="section-body mb-0">No changes required.</p>';
+    }
+    html += "</div>";
+
+    // ── Merge recommendation ───────────────────────────────────────────
+    const verdict = String(r.overall_result || "");
+    const verdictIcon = verdict === "APPROVE" ? "\ud83d\udfe2"
+                      : verdict === "REQUEST_CHANGES" ? "\ud83d\udd34" : "\ud83d\udfe0";
+    html += '<div class="review-section">';
+    html += '<div class="section-label">Merge recommendation</div>';
+    html += '<div class="merge-rec">';
+    html += `<strong>${verdictIcon} ${escapeHTML(verdict.replace(/_/g, " "))}</strong>`;
+    if (r.merge_recommendation) {
+        html += `<div class="mt-1">${escapeHTML(r.merge_recommendation)}</div>`;
+    }
+    html += "</div></div>";
 
     return html;
 }
@@ -934,6 +1003,16 @@ function structuredReviewToMarkdown(r) {
     groupByCategory(checks).forEach(([category, items]) => {
         lines.push("| " + category + " | " + categoryStatus(items)[1] + " |");
     });
+
+    const recs = r.recommendations || r.suggestions || [];
+    lines.push("", "### Recommendations", "");
+    if (recs.length) recs.forEach(rec => lines.push("- " + rec));
+    else lines.push("No changes required.");
+
+    lines.push("", "### Merge Recommendation", "",
+               "**" + banner[1] + " " + banner[2] + "**");
+    if (r.merge_recommendation) lines.push("", r.merge_recommendation);
+
     lines.push("", "**Evidence Strength:** " + (r.evidence_strength || "unknown"));
     if (r.evidence_reason) lines.push("", r.evidence_reason);
     return lines.join("\n");

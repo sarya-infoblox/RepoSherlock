@@ -487,11 +487,14 @@ def _review_to_comment(review: dict) -> tuple[str, dict]:
                 lines += [f"> {line}" for line in str(check["suggested_fix"]).split("\n")]
             lines.append("")
 
-    for heading, key in (("Critical Issues", "critical_issues"),
-                         ("Suggestions", "suggestions")):
-        items = review.get(key) or []
-        if items:
-            lines += [f"### {heading}", ""] + [f"- {item}" for item in items] + [""]
+    recommendations = review.get("recommendations")
+    if not isinstance(recommendations, list):
+        recommendations = review.get("suggestions") or []
+    lines += ["### Recommendations", ""]
+    if recommendations:
+        lines += [f"- {item}" for item in recommendations] + [""]
+    else:
+        lines += ["No changes required.", ""]
 
     grouped: list[tuple[str, list[dict]]] = []
     index: dict[str, int] = {}
@@ -508,9 +511,13 @@ def _review_to_comment(review: dict) -> tuple[str, dict]:
             lines.append(f"| {_escape_cell(category)} | {_category_status(items)} |")
         lines.append("")
 
-    lines += [
-        f"**Evidence Strength:** {strength}",
-    ]
+    verdict_icon = {"APPROVE": "\U0001f7e2",
+                    "REQUEST_CHANGES": "\U0001f534"}.get(overall, "\U0001f7e0")
+    lines += ["### Merge Recommendation", "",
+              f"**{verdict_icon} {overall.replace('_', ' ')}**"]
+    if review.get("merge_recommendation"):
+        lines += ["", str(review["merge_recommendation"])]
+    lines += ["", f"**Evidence Strength:** {strength}"]
     if review.get("evidence_reason"):
         lines += ["", f"<sub>{review['evidence_reason']}</sub>"]
     lines += [

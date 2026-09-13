@@ -502,7 +502,8 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
         }}
       ],
       "critical_issues": ["detailed description of each failing Security or Bugs check"],
-      "suggestions": ["specific improvement, with a code example where possible"],
+      "recommendations": ["actionable suggestions, empty array if the PR is clean"],
+      "merge_recommendation": "one sentence: merge or not, and why",
       "evidence_strength": "strong | moderate | weak",
       "evidence_reason": "one line on how much of the change you could actually see"
     }}
@@ -519,16 +520,15 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     output for no information; only a non-passing check needs a message.
 
     For any check with status "fail" or "warning", provide a concrete
-    "suggested_fix" showing exactly what code should change:
+    "suggested_fix" showing exactly what code should change, in this form:
 
-      "suggested_fix": "Change `requests.post(url)` to `requests.post(url, timeout=30)`"
-
-    If the fix spans multiple lines, show before and after:
-
-      "suggested_fix": "Before: `API_KEY = 'sk-1234'`\nAfter: `API_KEY = os.getenv('API_KEY')`"
+      "suggested_fix": "Before: `API_KEY = 'sk-1234'` -> After: `API_KEY = os.getenv('API_KEY')`"
 
     For "pass", "not_applicable" and "not_assessed", set "suggested_fix" to
     the empty string.
+
+    "merge_recommendation" is one sentence a reviewer could paste into a PR
+    thread: whether to merge, and the single reason that decides it.
 
     Do not report how many checks you evaluated. The application knows.
     """
@@ -554,7 +554,8 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
                         "Only static-analysis results are shown below; the "
                         "remaining checks were not evaluated."),
             "critical_issues": [],
-            "suggestions": [],
+            "recommendations": [],
+            "merge_recommendation": "",
             "evidence_strength": "weak",
             "evidence_reason": "AI review unavailable; static analysis only.",
         }
@@ -562,6 +563,17 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     merged = _merge_checks(_normalise_checks(parsed, checklist), deterministic)
     parsed["checks"] = merged
     parsed["overall_result"] = _compute_verdict(merged)
+
+    # "suggestions" was the old key for the same idea; accept either so a
+    # cached reply from before the rename still renders.
+    recommendations = parsed.get("recommendations")
+    if not isinstance(recommendations, list):
+        recommendations = parsed.get("suggestions")
+    parsed["recommendations"] = (
+        [str(r) for r in recommendations if str(r).strip()]
+        if isinstance(recommendations, list) else []
+    )
+    parsed["merge_recommendation"] = str(parsed.get("merge_recommendation") or "").strip()
 
     return {
         "title": title,

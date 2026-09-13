@@ -463,3 +463,46 @@ body {
     margin-top: 12px;
 }
 .toggle-details:hover { border-color: #8b949e; color: #c9d1d9; }
+
+/* ── Report sections ──────────────────────────────────────────────────
+   A thin rule between blocks so the review reads as a report rather than
+   one long scroll. finding-card / suggested-fix are already styled above. */
+
+.review-section {
+    border-top: 1px solid #30363d;
+    padding: 14px 0;
+}
+.review-section:first-of-type { border-top: none; }
+
+.section-label {
+    font-size: 0.7rem;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.section-body {
+    font-size: 0.88rem;
+    color: #c9d1d9;
+    margin: 0;
+}
+
+.copy-icon {
+    color: #8b949e;
+    border: none;
+    background: none;
+    font-size: 0.9rem;
+    cursor: pointer;
+    line-height: 1;
+}
+.copy-icon:hover { color: #c9d1d9; }
+
+.rec-item {
+    font-size: 0.85rem;
+    color: #c9d1d9;
+    margin-bottom: 4px;
+}
+
+.merge-rec { font-size: 0.88rem; color: #c9d1d9; }

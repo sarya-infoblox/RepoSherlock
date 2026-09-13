@@ -41,11 +41,6 @@
             </button>
         </li>
         <li class="nav-item">
-            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-docs">
-                <i class="bi bi-file-earmark-text"></i> Doc Assistant
-            </button>
-        </li>
-        <li class="nav-item">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-settings">
                 <i class="bi bi-gear"></i> Settings
             </button>
@@ -151,12 +146,17 @@
                 <div class="col-lg-7">
                     <div id="inv-loading" class="text-center py-5" style="display:none;">
                         <div class="spinner-border text-warning" role="status"></div>
-                        <p class="mt-2 text-muted" id="inv-loading-text">Sherlock is investigating...</p>
+                        <p class="mt-2 text-muted" id="inv-loading-text">Investigating issue...</p>
                     </div>
                     <div id="inv-notice"></div>
-                    <div id="inv-result" class="result-panel"></div>
+                    <div id="inv-result" class="result-panel">
+                        <div class="empty-state">
+                            <i class="bi bi-search"></i>
+                            <p class="mb-0">Paste a GitHub URL or use manual input to start</p>
+                        </div>
+                    </div>
                     <div id="inv-postback" style="display:none;" class="mt-3">
-                        <button class="btn btn-outline-success" onclick="publishToGitHub()">
+                        <button class="btn btn-outline-success" onclick="openPublishEditor()">
                             <i class="bi bi-github"></i> <span id="inv-postback-label">Publish Report to GitHub</span>
                         </button>
                     </div>
@@ -164,67 +164,7 @@
             </div>
         </div>
 
-        <!-- ═══ TAB 3: Doc Assistant ═══ -->
-        <div class="tab-pane fade" id="tab-docs">
-            <div class="row">
-                <div class="col-lg-5">
-                    <div class="card mb-3">
-                        <div class="card-header">
-                            <h5 class="mb-0"><i class="bi bi-cloud-upload"></i> Upload Documents</h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="mb-3">
-                                <input type="file" class="form-control" id="doc-file"
-                                       accept=".pdf,.txt,.md,.log">
-                                <small class="text-muted">Supports PDF, TXT, MD, LOG</small>
-                            </div>
-                            <button class="btn btn-success w-100" onclick="uploadDoc()">
-                                <i class="bi bi-upload"></i> Upload &amp; Index
-                            </button>
-                            <div id="upload-result" class="mt-2"></div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h5 class="mb-0"><i class="bi bi-chat-dots"></i> Ask a Question</h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="mb-3">
-                                <textarea class="form-control" id="doc-question" rows="3"
-                                          placeholder="How do I create a DNS record via WAPI?"></textarea>
-                            </div>
-                            <button class="btn btn-info w-100 fw-bold text-white" onclick="askDocs()">
-                                <i class="bi bi-send"></i> Ask RepoSherlock
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Doc Status -->
-                    <div class="card mt-3">
-                        <div class="card-header d-flex justify-content-between align-items-center">
-                            <h6 class="mb-0">Indexed Documents</h6>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="loadDocStatus()">
-                                <i class="bi bi-arrow-clockwise"></i>
-                            </button>
-                        </div>
-                        <div class="card-body" id="doc-status">
-                            <p class="text-muted small">Click refresh to load status</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-lg-7">
-                    <div id="docs-loading" class="text-center py-5" style="display:none;">
-                        <div class="spinner-border text-info" role="status"></div>
-                        <p class="mt-2 text-muted">Searching documents...</p>
-                    </div>
-                    <div id="docs-result" class="result-panel"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ═══ TAB 4: Settings ═══ -->
+        <!-- ═══ TAB 2: Settings ═══ -->
         <div class="tab-pane fade" id="tab-settings">
             <div class="row">
                 <div class="col-lg-6">
@@ -259,11 +199,82 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- Optional: domain documentation used to enrich reviews.
+                         Off by default; PR review and issue analysis are
+                         complete without it. -->
+                    <div class="card mt-3">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h6 class="mb-0"><i class="bi bi-journal-text"></i> Knowledge Base</h6>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox"
+                                       id="knowledge-toggle" onchange="toggleKnowledge()">
+                                <label class="form-check-label small" for="knowledge-toggle">
+                                    Enable domain documentation
+                                </label>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <p class="text-muted small mb-0" id="knowledge-off-note">
+                                Off: reviews use the model and the checklist only.
+                                Turn on to enrich them with your own documentation.
+                            </p>
+                            <div id="knowledge-panel" style="display:none;">
+                                <div class="mb-2">
+                                    <input type="file" class="form-control form-control-sm" id="doc-file"
+                                           accept=".pdf,.txt,.md,.log">
+                                    <small class="text-muted">Supports PDF, TXT, MD, LOG</small>
+                                </div>
+                                <button class="btn btn-success btn-sm w-100" onclick="uploadDoc()">
+                                    <i class="bi bi-upload"></i> Upload &amp; Index
+                                </button>
+                                <div id="upload-result" class="mt-2"></div>
+                                <hr>
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="small text-muted">Indexed documents</span>
+                                    <button class="btn btn-sm btn-outline-secondary" onclick="loadDocStatus()">
+                                        <i class="bi bi-arrow-clockwise"></i>
+                                    </button>
+                                </div>
+                                <div id="doc-status">
+                                    <p class="text-muted small mb-0">No documents indexed</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
 
     </div>
+</div>
+
+
+<!-- Review and edit before anything reaches a public GitHub thread. -->
+<div class="modal fade" id="publishModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content bg-dark">
+      <div class="modal-header border-secondary">
+        <h5 class="modal-title text-warning">
+          <i class="bi bi-github"></i> Publish to GitHub
+        </h5>
+        <button type="button" class="btn-close btn-close-white"
+                data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="publish-editor">
+        <!-- Dynamically filled by JS -->
+      </div>
+      <div class="modal-footer border-secondary">
+        <small class="text-muted me-auto" id="publish-target"></small>
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">
+          Cancel
+        </button>
+        <button class="btn btn-success" id="publish-confirm" onclick="confirmPublish()">
+          <i class="bi bi-send"></i> Publish
+        </button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Bootstrap JS -->

@@ -1,10 +1,13 @@
-# RepoSherlock/docs/
+# RepoSherlock Knowledge Base
 
-Drop documentation here — PDF, Markdown, plain text or log files — and the
-`reposherlock-setup` workflow uploads every file in this folder to
-`POST /docs/upload` so the Doc Assistant can answer questions from it.
+Place documentation files here (PDF, Markdown, plain text, or log files).
 
-Locally, upload through the Doc Assistant tab instead; nothing indexes this
-folder automatically outside CI.
+When Knowledge Base is enabled in Settings, these documents are used to
+enhance PR reviews and issue investigations with domain-specific context.
 
-Supported: `.pdf` `.md` `.txt` `.log`
+The `reposherlock-setup` GitHub Action workflow auto-indexes files from
+this folder when running in CI.
+
+For local use, upload documents through Settings > Knowledge Base.
+
+Supported formats: `.pdf` `.md` `.txt` `.log`

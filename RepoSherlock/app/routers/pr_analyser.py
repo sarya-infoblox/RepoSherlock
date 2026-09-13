@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from app.services.gemini_service import analyse_pr
+from app.services.ai_service import analyse_pr
 
 router = APIRouter(
     prefix="/analyse",

@@ -4,24 +4,31 @@ import shutil
 import os
 
 from app.services.document_service import extract_text, chunk_text
+from app.services.knowledge_service import is_knowledge_enabled, set_knowledge_enabled
 from app.services.vector_service import (
     delete_source,
     get_collection_info,
     list_indexed_sources,
     store_chunks,
 )
-from app.services.gemini_service import ask_docs
 
+# Prefix stays /docs: the reposherlock composite action posts uploads to
+# /docs/upload, and changing it would break the workflows.
 router = APIRouter(
     prefix="/docs",
-    tags=["Doc Assistant"]
+    tags=["Knowledge Base"]
+)
+
+settings_router = APIRouter(
+    prefix="/settings",
+    tags=["Knowledge Base"]
 )
 
 UPLOAD_DIR = "data/uploads"
 
 
-class QuestionRequest(BaseModel):
-    question: str
+class KnowledgeToggle(BaseModel):
+    enabled: bool
 
 
 @router.post("/upload")
@@ -107,22 +114,6 @@ def upload_document(file: UploadFile = File(...)):
     return response
 
 
-@router.post("/ask")
-def ask_question(req: QuestionRequest):
-    """
-    Ask a question about your uploaded documents.
-    Uses RAG — finds relevant sections, then Gemini answers.
-    """
-    if not req.question.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="Question cannot be empty"
-        )
-
-    result = ask_docs(req.question)
-    return result
-
-
 @router.get("/status")
 def docs_status():
     """
@@ -196,3 +187,29 @@ def delete_document(req: DeleteDocRequest):
         "file_removed": on_disk,
         "status": "deleted",
     }
+
+
+@settings_router.get("/knowledge")
+def knowledge_settings():
+    """Toggle state plus what is currently indexed."""
+    enabled = is_knowledge_enabled()
+    payload = {"enabled": enabled, "docs": [], "chunks": 0}
+    if not enabled:
+        return payload
+    # Reported best-effort: an unreachable Qdrant must not stop Settings from
+    # rendering, or the user cannot reach the switch to turn it back off.
+    try:
+        info = get_collection_info()
+        payload["docs"] = list_indexed_sources()
+        payload["chunks"] = info.get("total_chunks", 0)
+        payload["vector_db"] = info
+    except Exception as exc:
+        payload["vector_db"] = {"reachable": False, "error": str(exc)[:200]}
+    return payload
+
+
+@settings_router.post("/knowledge")
+def set_knowledge(req: KnowledgeToggle):
+    """Flip the knowledge base on or off for this process."""
+    set_knowledge_enabled(req.enabled)
+    return knowledge_settings()

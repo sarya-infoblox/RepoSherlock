@@ -27,7 +27,9 @@ _VARS = (
 def configure() -> bool:
     """Point TLS clients at the combined CA bundle. No-op if it is missing."""
     if not CA_BUNDLE.exists():
+        print("TLS: ca-bundle.pem not found, using system defaults")
         return False
     for var in _VARS:
         os.environ.setdefault(var, str(CA_BUNDLE))
+    print(f"TLS: Loaded custom CA bundle from {CA_BUNDLE}")
     return True

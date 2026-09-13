@@ -1,22 +1,20 @@
 import hashlib
+import os
 import pathlib
 import time
-
-import os
 
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse
-from app.routers import investigator, pr_analyser, doc_assistant, github_integration
+from app.routers import investigator, pr_analyser, knowledge, github_integration
 from app.services.error_handler import global_exception_handler
-from app.services.gemini_service import (
+from app.services.ai_service import (
     cache_stats,
     clear_cache,
     timing_reset,
     timing_snapshot,
 )
-from app.services.github_service import has_token
 
 app = FastAPI(
     title="RepoSherlock",
@@ -84,7 +82,8 @@ def _asset_version() -> str:
 # Register API routers
 app.include_router(investigator.router)
 app.include_router(pr_analyser.router)
-app.include_router(doc_assistant.router)
+app.include_router(knowledge.router)
+app.include_router(knowledge.settings_router)
 app.include_router(github_integration.router)
 
 
@@ -107,7 +106,8 @@ async def diagnostics():
     reports each in milliseconds. A one-token reply has no meaningful
     generation cost, so whatever it takes is round-trip latency.
     """
-    from app.services.gemini_service import ask_gemini, clear_cache as _clear
+    from app.llm import get_llm_name
+    from app.services.ai_service import ask_llm, clear_cache as _clear
     from app.services.vector_service import embedder, get_collection_info, search_similar
 
     out = {}
@@ -129,12 +129,12 @@ async def diagnostics():
     # Bypass the cache, or the probe measures a dict lookup.
     t = time.perf_counter()
     try:
-        ask_gemini(f"Reply with the single word OK. probe={time.time()}")
+        ask_llm(f"Reply with the single word OK. probe={time.time()}")
         out["model_roundtrip_ms"] = round((time.perf_counter() - t) * 1000, 1)
     except Exception as exc:
         out["model_error"] = str(exc)[:200]
 
-    out["model"] = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    out["model"] = get_llm_name()
     out["vector_db"] = get_collection_info()
     out["response_cache"] = cache_stats()
 
@@ -161,10 +161,7 @@ async def cache_clear():
 
 @app.get("/health")
 async def health():
-    # github_token_configured moved here when GET /github/settings was removed:
-    # the Settings tab still needs to show whether publishing will work.
     return {
         "status": "ok",
-        "github_token_configured": has_token(),
         "response_cache": cache_stats(),
     }

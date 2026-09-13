@@ -17,7 +17,7 @@ def load_pr_checklist() -> dict[str, Any]:
     Parse and validate pr_checklist.yml, cached after the first read.
 
     Validation is deliberately strict and runs at import time via
-    gemini_service: a typo here would otherwise surface as a prompt that
+    ai_service: a typo here would otherwise surface as a prompt that
     silently omits checks, which is far harder to notice than a startup error.
     """
     if not CHECKLIST_PATH.exists():
@@ -70,7 +70,3 @@ def load_pr_checklist() -> dict[str, Any]:
 
     return data
 
-
-def checklist_check_count() -> int:
-    """Total number of checks configured — used in tests and logging."""
-    return sum(len(c["checks"]) for c in load_pr_checklist()["categories"])

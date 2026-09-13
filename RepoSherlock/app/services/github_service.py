@@ -14,7 +14,7 @@ TIMEOUT = int(os.getenv("GITHUB_TIMEOUT", "30"))
 
 # A big PR diff can run to megabytes. Sending that raw to Gemini blows the
 # context window and costs a fortune, so cap it and tell the model it was cut.
-MAX_DIFF_CHARS = int(os.getenv("GITHUB_MAX_DIFF_CHARS", "60000"))
+GITHUB_FETCH_MAX_CHARS = int(os.getenv("GITHUB_MAX_DIFF_CHARS", "60000"))
 
 
 def _headers():
@@ -148,11 +148,11 @@ def fetch_pr(owner: str, repo: str, pr_number: int) -> dict:
         timeout=TIMEOUT,
     )
     diff = diff_response.text if diff_response.status_code == 200 else ""
-    diff_truncated = len(diff) > MAX_DIFF_CHARS
+    diff_truncated = len(diff) > GITHUB_FETCH_MAX_CHARS
     if diff_truncated:
         diff = (
-            diff[:MAX_DIFF_CHARS]
-            + f"\n\n[diff truncated at {MAX_DIFF_CHARS} characters —"
+            diff[:GITHUB_FETCH_MAX_CHARS]
+            + f"\n\n[diff truncated at {GITHUB_FETCH_MAX_CHARS} characters —"
             " later files in this PR were not included]"
         )
 

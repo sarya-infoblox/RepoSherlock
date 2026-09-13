@@ -7,7 +7,7 @@ This repository contains two things:
 
 | | |
 |---|---|
-| [`RepoSherlock/`](RepoSherlock/) | The service: FastAPI + Gemini + Qdrant, with a web UI. Investigates issues, reviews pull requests against a configurable checklist, and answers questions from your own documentation. See its [README](RepoSherlock/README.md). |
+| [`RepoSherlock/`](RepoSherlock/) | The service: FastAPI + a configurable LLM + optional Qdrant, with a web UI. Investigates issues, reviews pull requests against a configurable checklist, and optionally enhances both with domain documentation. See its [README](RepoSherlock/README.md). |
 | [`.github/workflows/`](.github/workflows/) | Automation that triages issues, labels and reviews PRs, and sweeps the backlog on a schedule. |
 
 ---
@@ -46,8 +46,8 @@ cp .env.example .env        # add your GEMINI_API_KEY
 docker compose up --build
 ```
 
-Then open http://localhost:8000 — the UI has three tabs (Investigate, Doc
-Assistant, Settings) and the API is documented at `/docs`.
+Then open http://localhost:8000 — the UI has two tabs (Investigate and
+Settings) and the API is documented at `/docs`.
 
 ---
 
@@ -62,7 +62,7 @@ Assistant, Settings) and the API is documented at `/docs`.
 ├── RepoSherlock/           the service
 │   ├── app/                FastAPI routers and services
 │   ├── frontend/           UI
-│   ├── docs/               your documents, indexed for retrieval
+│   ├── docs/               domain documentation for the optional Knowledge Base
 │   ├── demo/               sample issue, PR and doc for demos
 │   ├── docker-compose.yml      local development
 │   └── docker-compose.ci.yml   CI runners

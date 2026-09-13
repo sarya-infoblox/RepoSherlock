@@ -317,3 +317,149 @@ body {
 .doc-row .doc-remove:hover {
     color: #f85149;
 }
+
+/* Which half of the review pipeline settled a check. Muted: it is provenance,
+   not a finding, and must not compete with the status it sits beside. */
+.check-source {
+    opacity: 0.55;
+    font-size: 0.85em;
+    cursor: help;
+}
+
+/* Provenance line under a report: which indexed documents informed it. */
+.docs-used {
+    border-top: 1px solid var(--border, #30363d);
+    padding-top: 0.5rem;
+}
+
+/* Publish editor. An unchecked finding stays visible but struck through, so
+   it is obvious what is being withheld rather than silently vanishing. */
+.pub-finding .form-check-input:not(:checked) + .form-check-label {
+    text-decoration: line-through;
+    opacity: 0.5;
+}
+
+#publish-editor .form-control,
+#publish-editor .form-select {
+    font-size: 0.875rem;
+}
+
+#publish-editor .badge {
+    font-size: 0.7rem;
+}
+
+#publish-editor .pub-finding textarea {
+    resize: vertical;
+}
+
+/* Placeholder for a result panel that has nothing in it yet. A blank pane
+   reads as a failed render; this says the tool is waiting on input. */
+.empty-state {
+    text-align: center;
+    padding: 3rem 1rem;
+    color: var(--text-muted, #8b949e);
+}
+
+.empty-state i {
+    font-size: 2rem;
+    display: block;
+    margin-bottom: 0.75rem;
+    opacity: 0.45;
+}
+
+/* ── Senior-review layout: verdict first, details on demand ───────────── */
+
+.verdict-banner {
+    padding: 16px 20px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+}
+.verdict-approve     { background: rgba(63, 185, 80, 0.1);  border: 1px solid rgba(63, 185, 80, 0.3); }
+.verdict-suggestions { background: rgba(210, 153, 34, 0.1); border: 1px solid rgba(210, 153, 34, 0.3); }
+.verdict-changes     { background: rgba(248, 81, 73, 0.1);  border: 1px solid rgba(248, 81, 73, 0.3); }
+.verdict-banner h4 { margin: 0; }
+.verdict-subtitle { font-size: 0.85rem; color: #8b949e; margin-top: 4px; }
+
+.finding-card {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-left: 3px solid;
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin-bottom: 10px;
+}
+.finding-card.finding-critical,
+.finding-card.finding-high   { border-left-color: #f85149; }
+.finding-card.finding-medium { border-left-color: #d29922; }
+.finding-card.finding-low    { border-left-color: #ffc107; }
+
+.finding-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.finding-icon { font-size: 1rem; }
+.finding-evidence {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    color: #79c0ff;
+    margin-bottom: 4px;
+    word-break: break-word;
+}
+.finding-message { font-size: 0.85rem; color: #c9d1d9; }
+
+.suggested-fix {
+    margin-top: 8px;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 10px;
+}
+.suggested-fix pre {
+    margin: 6px 0;
+    padding: 8px;
+    font-size: 0.8rem;
+    background: transparent;
+    border: none;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.copy-fix { font-size: 0.75rem; padding: 2px 8px; }
+
+.category-summary { padding: 8px 0; border-bottom: 1px solid #21262d; }
+.category-summary:last-child { border-bottom: none; }
+.category-name {
+    display: inline-block;
+    width: 140px;
+    font-size: 0.85rem;
+    color: #c9d1d9;
+}
+.category-status { font-size: 0.85rem; }
+.cat-pass         { color: #3fb950; }
+.cat-fail         { color: #f85149; }
+.cat-warning      { color: #d29922; }
+.cat-na           { color: #8b949e; }
+.cat-not-assessed { color: #79c0ff; }
+
+.check-detail-group { margin-bottom: 12px; }
+.check-detail-row {
+    padding: 4px 0 4px 20px;
+    font-size: 0.82rem;
+    color: #8b949e;
+}
+.check-detail-row .check-icon { display: inline-block; width: 16px; }
+.check-detail-row.check-pass         .check-icon { color: #3fb950; }
+.check-detail-row.check-na           .check-icon { color: #8b949e; }
+.check-detail-row.check-not-assessed .check-icon { color: #79c0ff; }
+.check-detail-row.check-fail         .check-icon { color: #f85149; }
+.check-detail-row.check-warning      .check-icon { color: #d29922; }
+
+.toggle-details {
+    background: none;
+    border: 1px solid #30363d;
+    color: #8b949e;
+    padding: 6px 16px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    width: 100%;
+    margin-top: 12px;
+}
+.toggle-details:hover { border-color: #8b949e; color: #c9d1d9; }

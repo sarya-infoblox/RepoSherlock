@@ -10,6 +10,7 @@ const API = "";  // same origin
 // ═══════════════════════════════════════════════════════
 
 let lastReport = "";      // markdown of the last result
+let lastPayload = null;   // structured object behind it, for the publish editor
 let lastURL = "";         // GitHub URL it came from, "" for manual input
 let lastKind = "issue";   // "issue" | "pr" — what the result actually is
 
@@ -82,13 +83,12 @@ async function investigateFromURL() {
 
     const kind = detectKind(url);
     if (!kind) {
-        showError("inv", "That does not look like a specific issue or PR URL. " +
-                         "It needs to end in /issues/42 or /pull/7.");
+        showError("inv", "That does not look like a specific issue or PR URL. ");
         return;
     }
 
     document.getElementById("inv-loading-text").textContent =
-        kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
+        kind === "pr" ? "Sherlock is reviewing..." : "Sherlock is investigating...";
     showLoading("inv");
     clearResult("inv");
     const startedAt = Date.now();
@@ -114,7 +114,10 @@ async function investigateFromURL() {
             return;
         }
 
-        renderReview("inv", payload);
+        const docsUsed = lastKind === "pr"
+            ? (data.review && data.review.docs_used)
+            : (data.investigation && data.investigation.docs_used);
+        renderReview("inv", payload, docsUsed);
         appendElapsed("inv", startedAt);
         showPublish(lastKind);
         showAutoPostNotice(data);
@@ -131,7 +134,7 @@ async function investigateManual() {
     if (!title || !desc) { alert("Title and description are required"); return; }
 
     document.getElementById("inv-loading-text").textContent =
-        kind === "pr" ? "Reviewing code changes..." : "Sherlock is investigating...";
+        kind === "pr" ? "Sherlock is reviewing..." : "Sherlock is investigating...";
     showLoading("inv");
     clearResult("inv");
     const startedAt = Date.now();
@@ -161,7 +164,7 @@ async function investigateManual() {
 
         lastKind = kind;
         lastURL = "";   // manual input has no thread to publish to
-        renderReview("inv", kind === "pr" ? data.review : data.report);
+        renderReview("inv", kind === "pr" ? data.review : data.report, data.docs_used);
         appendElapsed("inv", startedAt);
         showPublish(kind);
     } catch (e) {
@@ -177,31 +180,277 @@ function showPublish(kind) {
     document.getElementById("inv-postback").style.display = "block";
 }
 
-async function publishToGitHub() {
-    if (!lastURL || !lastReport) {
+async function publishToGitHub(markdown) {
+    const body = markdown || lastReport;
+    if (!lastURL || !body) {
         alert("Nothing to publish. Investigate via a GitHub URL first.");
-        return;
+        return false;
     }
-
-    const target = lastKind === "pr" ? "pull request" : "issue";
-    if (!confirm(`Post this ${lastKind === "pr" ? "review" : "report"} to the GitHub ${target}?\n\n${lastURL}`)) return;
-
     try {
         const response = await fetch(`${API}/github/post-back`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: lastURL, report: lastReport })
+            body: JSON.stringify({ url: lastURL, report: body })
         });
         const data = await response.json();
-
-        if (response.ok) {
-            alert("Posted to GitHub:\n" + (data.comment_url || "(no URL returned)"));
-        } else {
-            alert("Failed: " + data.detail);
+        if (!response.ok) {
+            alert("Failed: " + (data.detail || response.status));
+            return false;
         }
+        alert("Posted to GitHub:\n" + (data.comment_url || "(no URL returned)"));
+        return true;
     } catch (e) {
         alert("Error: " + e.message);
+        return false;
     }
+}
+
+
+// ═══════════════════════════════════════════════════════
+// Publish editor — last stop before a public comment
+// ═══════════════════════════════════════════════════════
+
+const SEVERITY_BADGE = {
+    critical: "bg-danger",
+    high:     "bg-danger",
+    medium:   "bg-warning text-dark",
+    low:      "bg-secondary"
+};
+
+// What the editor was opened with, so confirmPublish can tell an edited
+// report from an untouched one and attribute it honestly.
+let publishOriginal = null;
+
+function listRow(value) {
+    return '<div class="input-group input-group-sm mb-1">' +
+           `<input class="form-control pub-item" value="${escapeAttr(value)}">` +
+           '<button class="btn btn-outline-danger pub-remove" type="button" ' +
+           'title="Remove this item">&times;</button></div>';
+}
+
+function listSection(label, key, items) {
+    let html = '<div class="mb-3">';
+    html += `<label class="form-label fw-bold">${escapeHTML(label)}</label>`;
+    html += `<div class="pub-list" data-key="${escapeAttr(key)}">`;
+    (items || []).forEach(item => { html += listRow(String(item)); });
+    html += "</div>";
+    html += '<button class="btn btn-outline-secondary btn-sm pub-add" type="button">' +
+            `+ Add ${escapeHTML(label.toLowerCase())}</button>`;
+    return html + "</div>";
+}
+
+function notesSection() {
+    return '<div class="mb-3"><label class="form-label fw-bold">Additional Notes (optional)</label>' +
+           '<textarea class="form-control" id="pub-notes" rows="2" ' +
+           'placeholder="Add any context before publishing..."></textarea></div>';
+}
+
+function buildIssueEditor(report) {
+    let html = '<div class="mb-3"><label class="form-label fw-bold">Root Cause</label>' +
+               '<textarea class="form-control" id="pub-root-cause" rows="4">' +
+               escapeHTML(report.root_cause || "") + "</textarea></div>";
+    html += listSection("Evidence", "evidence", report.evidence);
+    html += listSection("Suggested Fix", "suggested_fix", report.suggested_fix);
+    html += listSection("Prevention", "prevention", report.prevention);
+    html += notesSection();
+    return html;
+}
+
+function buildPrEditor(review) {
+    let html = '<div class="mb-3"><label class="form-label fw-bold">Summary</label>' +
+               '<textarea class="form-control" id="pub-summary" rows="2">' +
+               escapeHTML(review.summary || "") + "</textarea></div>";
+
+    html += '<div class="mb-3"><label class="form-label fw-bold">Overall Result</label>' +
+            '<select class="form-select" id="pub-overall">';
+    Object.keys(RESULT_META).forEach(value => {
+        const selected = value === review.overall_result ? " selected" : "";
+        html += `<option value="${escapeAttr(value)}"${selected}>${escapeHTML(RESULT_META[value][1])}</option>`;
+    });
+    html += "</select></div>";
+
+    // Passing checks are not findings; publishing 23 rows of "no issue found"
+    // buries the handful that matter.
+    const findings = (review.checks || []).filter(
+        c => c.status === "fail" || c.status === "warning"
+    );
+    html += '<h6 class="mt-3">Findings</h6>';
+    if (!findings.length) {
+        html += '<p class="text-muted small">No findings to publish.</p>';
+    }
+    findings.forEach(check => {
+        const badge = SEVERITY_BADGE[check.severity] || "bg-secondary";
+        const meta = STATUS_META[check.status] || ["·", String(check.status || "")];
+        html += '<div class="card mb-2 bg-dark border-secondary pub-finding"' +
+                ` data-id="${escapeAttr(check.id)}" data-name="${escapeAttr(check.name)}"` +
+                ` data-severity="${escapeAttr(check.severity || "")}"` +
+                ` data-status="${escapeAttr(meta[1])}"` +
+                ` data-evidence="${escapeAttr(check.evidence || "")}">` +
+                '<div class="card-body p-2">' +
+                '<div class="form-check">' +
+                `<input class="form-check-input pub-include" type="checkbox" checked id="pub-check-${escapeAttr(check.id)}">` +
+                `<label class="form-check-label" for="pub-check-${escapeAttr(check.id)}">` +
+                `<span class="badge ${badge}">${escapeHTML(check.severity || "")}</span> ` +
+                `<strong>${escapeHTML(check.name)}</strong> ` +
+                `<span class="text-muted small">${meta[0]} ${escapeHTML(meta[1])}</span>` +
+                "</label></div>" +
+                `<textarea class="form-control mt-1 pub-message" rows="1">${escapeHTML(check.message || "")}</textarea>`;
+        if (check.evidence) {
+            html += `<small class="text-muted d-block mt-1">${escapeHTML(check.evidence)}</small>`;
+        }
+        html += "</div></div>";
+    });
+
+    html += notesSection();
+    return html;
+}
+
+function openPublishEditor() {
+    if (!lastURL) {
+        alert("Nothing to publish. Investigate via a GitHub URL first.");
+        return;
+    }
+    const editor = document.getElementById("publish-editor");
+
+    if (isStructuredReview(lastPayload)) {
+        publishOriginal = { kind: "pr", data: lastPayload };
+        editor.innerHTML = buildPrEditor(lastPayload);
+    } else if (isStructuredInvestigation(lastPayload)) {
+        publishOriginal = { kind: "issue", data: lastPayload };
+        editor.innerHTML = buildIssueEditor(lastPayload);
+    } else {
+        // Markdown fallback result: there are no fields to lay out, so the
+        // whole body is offered as one editable block rather than refusing.
+        publishOriginal = { kind: "markdown", data: lastReport };
+        editor.innerHTML = '<div class="mb-3"><label class="form-label fw-bold">Report</label>' +
+                           '<textarea class="form-control" id="pub-raw" rows="16">' +
+                           escapeHTML(lastReport || "") + "</textarea></div>" + notesSection();
+    }
+
+    document.getElementById("publish-target").textContent =
+        `Posting to ${lastURL}`;
+    new bootstrap.Modal(document.getElementById("publishModal")).show();
+}
+
+function readList(key) {
+    const container = document.querySelector(`#publish-editor .pub-list[data-key="${key}"]`);
+    if (!container) return [];
+    return Array.from(container.querySelectorAll(".pub-item"))
+        .map(input => input.value.trim())
+        .filter(Boolean);
+}
+
+function sameList(a, b) {
+    const left = (a || []).map(String);
+    return left.length === b.length && left.every((v, i) => v === b[i]);
+}
+
+function confirmPublish() {
+    const notesField = document.getElementById("pub-notes");
+    const notes = notesField ? notesField.value.trim() : "";
+    let markdown = "";
+    let edited = Boolean(notes);
+
+    if (publishOriginal.kind === "issue") {
+        const report = publishOriginal.data;
+        const rootCause = document.getElementById("pub-root-cause").value.trim();
+        const evidence = readList("evidence");
+        const fix = readList("suggested_fix");
+        const prevention = readList("prevention");
+
+        edited = edited
+            || rootCause !== String(report.root_cause || "").trim()
+            || !sameList(report.evidence, evidence)
+            || !sameList(report.suggested_fix, fix)
+            || !sameList(report.prevention, prevention);
+
+        const lines = ["## Root Cause", "", rootCause, ""];
+        if (evidence.length) {
+            lines.push("## Evidence", "");
+            evidence.forEach(e => lines.push(`- ${e}`));
+            lines.push("");
+        }
+        if (fix.length) {
+            lines.push("## Suggested Fix", "");
+            fix.forEach((f, i) => lines.push(`${i + 1}. ${f}`));
+            lines.push("");
+        }
+        if (prevention.length) {
+            lines.push("## Prevention", "");
+            prevention.forEach(p => lines.push(`- ${p}`));
+            lines.push("");
+        }
+        markdown = lines.join("\n");
+
+    } else if (publishOriginal.kind === "pr") {
+        const review = publishOriginal.data;
+        const summary = document.getElementById("pub-summary").value.trim();
+        const overall = document.getElementById("pub-overall").value;
+
+        const kept = [];
+        let anyDropped = false;
+        let anyMessageChanged = false;
+        document.querySelectorAll("#publish-editor .pub-finding").forEach(card => {
+            const include = card.querySelector(".pub-include").checked;
+            const message = card.querySelector(".pub-message").value.trim();
+            const original = (review.checks || []).find(c => c.id === card.dataset.id);
+            if (!include) { anyDropped = true; return; }
+            if (original && message !== String(original.message || "").trim()) {
+                anyMessageChanged = true;
+            }
+            kept.push({
+                name: card.dataset.name,
+                severity: card.dataset.severity,
+                status: card.dataset.status,
+                evidence: card.dataset.evidence,
+                message
+            });
+        });
+
+        edited = edited || anyDropped || anyMessageChanged
+            || summary !== String(review.summary || "").trim()
+            || overall !== review.overall_result;
+
+        const lines = ["## Overall Recommendation", "", overall.replace(/_/g, " "), ""];
+        if (summary) lines.push("## Summary", "", summary, "");
+        if (kept.length) {
+            lines.push("## Findings", "");
+            kept.forEach(f => {
+                lines.push(`- **${f.name}** (${f.severity}) — ${f.status}` +
+                           (f.message ? `: ${f.message}` : "") +
+                           (f.evidence ? ` \`${f.evidence.replace(/\|/g, "\\|")}\`` : ""));
+            });
+            lines.push("");
+        }
+        markdown = lines.join("\n");
+
+    } else {
+        const raw = document.getElementById("pub-raw").value;
+        edited = edited || raw.trim() !== String(publishOriginal.data || "").trim();
+        markdown = raw;
+    }
+
+    if (notes) markdown += `\n## Notes\n\n${notes}\n`;
+
+    // No leading --- here: the backend's comment envelope already appends its
+    // own rule and "Generated by RepoSherlock" line.
+    markdown += edited
+        ? "\n*Reviewed by RepoSherlock | Edited before publication*\n"
+        : "\n*Generated by RepoSherlock*\n";
+
+    const modal = bootstrap.Modal.getInstance(document.getElementById("publishModal"));
+    const button = document.getElementById("publish-confirm");
+    const original = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Publishing to GitHub...';
+
+    publishToGitHub(markdown).then(ok => {
+        // Restored either way: on failure the modal stays open with the
+        // edits intact so they are not retyped.
+        button.disabled = false;
+        button.innerHTML = original;
+        if (ok && modal) modal.hide();
+    });
 }
 
 
@@ -218,7 +467,7 @@ async function uploadDoc() {
     const formData = new FormData();
     formData.append("file", fileInput.files[0]);
 
-    resultDiv.innerHTML = '<div class="text-warning small">Uploading &amp; indexing...</div>';
+    resultDiv.innerHTML = '<div class="text-warning small">Indexing document...</div>';
 
     try {
         const response = await fetch(`${API}/docs/upload`, {
@@ -242,85 +491,6 @@ async function uploadDoc() {
     } catch (e) {
         resultDiv.innerHTML = `<div class="text-danger small">${escapeHTML(e.message)}</div>`;
     }
-}
-
-async function askDocs() {
-    const question = document.getElementById("doc-question").value.trim();
-    if (!question) { alert("Please enter a question"); return; }
-
-    showLoading("docs");
-    clearResult("docs");
-    const startedAt = Date.now();
-
-    try {
-        const response = await fetch(`${API}/docs/ask`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ question })
-        }).then(noteServerTiming);
-        const data = await response.json();
-
-        if (!response.ok) { showError("docs", data.detail); return; }
-
-        let html = isStructuredAnswer(data.answer)
-            ? renderStructuredAnswer(data.answer)
-            : renderMarkdown(data.answer || "No answer generated");
-
-        // Sources come from Qdrant, never from the model. A model-authored
-        // citation list can name a document that was never retrieved.
-        html += renderRetrievedSources(data.sources);
-
-        document.getElementById("docs-result").innerHTML = html;
-        hideLoading("docs");
-        appendElapsed("docs", startedAt);
-
-    } catch (e) {
-        showError("docs", e.message);
-    }
-}
-
-const COVERAGE_META = {
-    fully_covered:     ["bg-success", "Fully covered"],
-    partially_covered: ["bg-warning text-dark", "Partially covered"],
-    not_covered:       ["bg-secondary", "Not covered"]
-};
-
-function isStructuredAnswer(answer) {
-    return answer && typeof answer === "object" && typeof answer.answer === "string";
-}
-
-function renderStructuredAnswer(a) {
-    const coverage = COVERAGE_META[a.coverage] || ["bg-secondary", String(a.coverage || "unknown")];
-    const strength = STRENGTH_META[a.evidence_strength] ||
-                     ["bg-secondary", `Evidence: ${a.evidence_strength || "unknown"}`];
-
-    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-2">';
-    html += `<span class="badge ${coverage[0]}">${escapeHTML(coverage[1])}</span>`;
-    html += `<span class="badge ${strength[0]}">${escapeHTML(strength[1])}</span>`;
-    html += "</div>";
-
-    const notes = [a.coverage_detail, a.evidence_reason].filter(Boolean);
-    if (notes.length) {
-        html += `<p class="text-muted small mb-3">${escapeHTML(notes.join(" · "))}</p>`;
-    }
-
-    // The answer may contain markdown, so it goes through the renderer.
-    html += renderMarkdown(a.answer || "");
-    return html;
-}
-
-function renderRetrievedSources(sources) {
-    if (!Array.isArray(sources) || !sources.length) return "";
-    // Top 2 only: five near-identical scores are noise, and the answer rests
-    // on the best couple.
-    let html = '<div class="mt-3"><strong class="text-muted small">Retrieved from:</strong><br>';
-    sources.slice(0, 2).forEach(s => {
-        html += `<span class="source-chip">${escapeHTML(s.source)} <span class="score">${s.score}</span></span>`;
-    });
-    if (sources.length > 2) {
-        html += `<span class="text-muted small ms-2">+${sources.length - 2} more</span>`;
-    }
-    return html + "</div>";
 }
 
 // Deletes the vectors and the file together; leaving either behind produces
@@ -371,7 +541,7 @@ async function loadDocStatus() {
                         `<span class="flex-grow-1">${safe} ` +
                         `<span class="text-muted">(${d.chunks} chunk${d.chunks === 1 ? "" : "s"})</span></span>` +
                         `<button class="btn btn-sm doc-remove" title="Remove this document"` +
-                        ` onclick="removeDocument('${safe.replace(/'/g, "&#39;")}')">` +
+                        ` data-source="${escapeAttr(d.source)}">` +
                         '<i class="bi bi-trash"></i></button>' +
                         '</li>';
             });
@@ -406,7 +576,8 @@ async function loadDocStatus() {
 // ═══════════════════════════════════════════════════════
 
 async function updateAutoPost() {
-    const checked = document.getElementById("auto-post-toggle").checked;
+    const toggle = document.getElementById("auto-post-toggle");
+    const checked = toggle.checked;
     try {
         const response = await fetch(`${API}/github/settings`, {
             method: "POST",
@@ -414,9 +585,14 @@ async function updateAutoPost() {
             body: JSON.stringify({ auto_post: checked })
         });
         const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || response.status);
+        // Render from what the server reports, not from the click: the switch
+        // must never claim a state the backend did not accept.
+        toggle.checked = Boolean(data.auto_post);
         renderTokenStatus(data.github_token_configured, data.auto_post);
     } catch (e) {
-        console.error("Settings update failed:", e);
+        toggle.checked = !checked;
+        alert("Could not change the auto-publish setting: " + e.message);
     }
 }
 
@@ -483,10 +659,16 @@ async function clearCache() {
 async function checkHealth() {
     const div = document.getElementById("system-status");
     try {
-        const health = await fetch(`${API}/health`);
-        const docs = await fetch(`${API}/docs/status`);
+        // Token state lives with the GitHub settings, not /health — that
+        // endpoint answers "is the service up", nothing about integrations.
+        const [health, docs, settings] = await Promise.all([
+            fetch(`${API}/health`),
+            fetch(`${API}/docs/status`),
+            fetch(`${API}/github/settings`)
+        ]);
         const hData = await health.json();
         const dData = await docs.json();
+        const sData = await settings.json();
 
         div.innerHTML = `
             <div class="alert alert-dark small">
@@ -496,7 +678,7 @@ async function checkHealth() {
                 <strong>Response cache:</strong> ${hData.response_cache?.entries ?? 0} cached
                     ${hData.response_cache?.enabled ? "" : "(disabled)"}
                     <button class="btn btn-sm btn-outline-secondary py-0 ms-1" onclick="clearCache()">Clear</button><br>
-                <strong>GitHub:</strong> ${hData.github_token_configured
+                <strong>GitHub:</strong> ${sData.github_token_configured
                     ? '<span class="badge bg-success">Token configured</span>'
                     : '<span class="badge bg-secondary">No token</span>' +
                       '<span class="text-muted"> — add GITHUB_TOKEN to .env to publish</span>'}
@@ -515,13 +697,14 @@ async function checkHealth() {
 // rather than in the prompt, which keeps ordering stable across runs.
 // ═══════════════════════════════════════════════════════
 
+// Glyphs, not emoji: a wall of coloured squares reads as noise, and "N/A"
+// next to "no issue found" made a skipped check look like a passing one.
 const STATUS_META = {
-    pass:            ["✅", "Pass",            "check-pass"],
-    fail:            ["❌", "Fail",            "check-fail"],
-    warning:         ["🟡", "Warning",         "check-warning"],
-    needs_full_repo: ["⚠️", "Needs full repo", "check-needs-repo"],
-    not_applicable:  ["➖", "N/A",             "check-na"],
-    not_reported:    ["⚠️", "Not reported",    "check-warning"]
+    pass:           ["\u2713", "Pass",           "check-pass"],
+    fail:           ["\u2715", "Fail",           "check-fail"],
+    warning:        ["\u26a0", "Warning",        "check-warning"],
+    not_applicable: ["\u2014", "Not applicable", "check-na"],
+    not_assessed:   ["\u25cb", "Not assessed",   "check-not-assessed"]
 };
 
 const RESULT_META = {
@@ -530,111 +713,229 @@ const RESULT_META = {
     REQUEST_CHANGES:          ["bg-danger", "REQUEST CHANGES"]
 };
 
-const STRENGTH_META = {
-    strong:   ["bg-success", "Evidence: strong"],
-    moderate: ["bg-warning text-dark", "Evidence: moderate"],
-    weak:     ["bg-danger", "Evidence: weak"]
-};
+// One renderer for every place evidence strength is shown, so a review and
+// an investigation never disagree about what "moderate" looks like.
+// text-dark on warning: Bootstrap's yellow takes white text by default, which
+// is unreadable on this palette.
+function renderEvidenceBadge(strength) {
+    const colors = { strong: "success", moderate: "warning text-dark", weak: "danger" };
+    const color = colors[strength] || "secondary";
+    return `<span class="badge bg-${color}">Evidence: ${escapeHTML(strength || "unknown")}</span>`;
+}
 
 function isStructuredReview(review) {
     return review && typeof review === "object" && Array.isArray(review.checks);
 }
 
-function renderStructuredReview(r) {
-    const result = RESULT_META[r.overall_result] || ["bg-secondary", String(r.overall_result || "UNKNOWN")];
-    const strength = STRENGTH_META[r.evidence_strength] || ["bg-secondary", `Evidence: ${r.evidence_strength || "unknown"}`];
+const VERDICT_BANNER = {
+    APPROVE:                  ["verdict-approve",     "\ud83d\udfe2", "APPROVE"],
+    APPROVE_WITH_SUGGESTIONS: ["verdict-suggestions", "\ud83d\udfe1", "APPROVE WITH SUGGESTIONS"],
+    REQUEST_CHANGES:          ["verdict-changes",     "\ud83d\udd34", "REQUEST CHANGES"]
+};
 
-    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-3">';
-    html += `<span class="badge ${result[0]} fs-6">${escapeHTML(result[1])}</span>`;
-    html += `<span class="badge ${strength[0]}">${escapeHTML(strength[1])}</span>`;
+const SEVERITY_COLOUR = {
+    critical: "bg-danger",
+    high:     "bg-danger",
+    medium:   "bg-warning text-dark",
+    low:      "bg-warning text-dark"
+};
+
+function plural(n, word) {
+    return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// Only non-zero counts appear, and the total is never among them: how many
+// boxes were ticked is an implementation detail, not a review finding.
+function verdictSubtitle(checks) {
+    const blocking = checks.filter(c => c.status === "fail").length;
+    const warnings = checks.filter(c => c.status === "warning").length;
+    const unassessed = checks.filter(c => c.status === "not_assessed").length;
+    const parts = [];
+    if (blocking) parts.push(plural(blocking, "blocking issue"));
+    if (warnings) parts.push(plural(warnings, "warning"));
+    if (unassessed) parts.push(`${unassessed} not assessed`);
+    return parts.join(" \u00b7 ");
+}
+
+function renderFindingCard(check) {
+    const severity = check.severity || "low";
+    const icon = check.status === "warning" ? "\u26a0" : "\u2715";
+    const colour = SEVERITY_COLOUR[severity] || "bg-secondary";
+
+    let html = `<div class="finding-card finding-${escapeAttr(severity)}">`;
+    html += '<div class="finding-header">';
+    html += `<span class="finding-icon">${icon}</span>`;
+    html += `<strong>${escapeHTML(check.name)}</strong>`;
+    html += `<span class="badge ${colour}">${escapeHTML(severity)}</span>`;
     html += "</div>";
+    if (check.evidence) {
+        html += `<div class="finding-evidence">${escapeHTML(check.evidence)}</div>`;
+    }
+    if (check.message) {
+        html += `<div class="finding-message">${escapeHTML(check.message)}</div>`;
+    }
+    if (check.suggested_fix) {
+        html += '<div class="suggested-fix">';
+        html += '<small class="text-muted">Suggested fix:</small>';
+        html += `<pre>${escapeHTML(check.suggested_fix)}</pre>`;
+        // The text travels in a data attribute, never interpolated into an
+        // onclick: a fix string is model output and routinely contains quotes.
+        html += '<button class="btn btn-sm btn-outline-secondary copy-fix" type="button" ' +
+                `data-fix="${escapeAttr(check.suggested_fix)}">Copy fix</button>`;
+        html += "</div>";
+    }
+    return html + "</div>";
+}
 
-    if (r.evidence_reason) {
-        html += `<p class="text-muted small mb-3">${escapeHTML(r.evidence_reason)}</p>`;
-    }
-    if (r.summary) {
-        html += `<p class="mb-4">${escapeHTML(r.summary)}</p>`;
-    }
-
-    // Failure counts up front — the reason someone reads a review at all.
-    const fails = r.checks.filter(c => c.status === "fail");
-    if (fails.length) {
-        html += `<p class="small mb-3"><span class="check-fail fw-bold">${fails.length} failing check${fails.length === 1 ? "" : "s"}</span>`;
-        html += `<span class="text-muted"> of ${r.checks.length}</span></p>`;
-    }
-
-    // Critical issues and suggestions come first: the reader wants the verdict
-    // and what to do about it, not 23 mostly-passing rows to scroll past.
-    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
-        html += '<div class="critical-issues mb-4"><h3 class="check-category-title">Critical Issues</h3><ul class="mb-0">';
-        r.critical_issues.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
-        html += "</ul></div>";
-    }
-    if (Array.isArray(r.suggestions) && r.suggestions.length) {
-        html += '<div class="mb-4"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
-        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
-        html += "</ul></div>";
-    }
-
-    // Group by category, preserving the order the server sent (config order).
+function groupByCategory(checks) {
     const groups = [];
     const index = {};
-    r.checks.forEach(c => {
+    checks.forEach(c => {
         const key = c.category || "Other";
         if (!(key in index)) { index[key] = groups.length; groups.push([key, []]); }
         groups[index[key]][1].push(c);
     });
+    return groups;
+}
 
-    groups.forEach(([category, checks]) => {
-        const failed = checks.filter(c => c.status === "fail").length;
-        html += '<div class="check-category">';
-        html += `<h3 class="check-category-title">${escapeHTML(category)}`;
-        if (failed) html += `<span class="badge bg-danger ms-2">${failed} failed</span>`;
-        html += "</h3>";
-        html += '<table class="table table-sm check-table mb-0"><thead><tr>';
-        html += "<th>Check</th><th>Status</th><th>Details</th></tr></thead><tbody>";
+function categoryStatus(checks) {
+    const count = status => checks.filter(c => c.status === status).length;
+    const fails = count("fail"), warnings = count("warning");
+    if (fails) return ["cat-fail", `\ud83d\udd34 ${plural(fails, "finding")}`];
+    if (warnings) return ["cat-warning", `\ud83d\udfe0 ${plural(warnings, "warning")}`];
+    if (checks.every(c => c.status === "not_applicable")) return ["cat-na", "\u2014 Not applicable"];
+    const unassessed = count("not_assessed");
+    if (unassessed) return ["cat-not-assessed", `\u25cb ${unassessed} not assessed`];
+    return ["cat-pass", "\ud83d\udfe2 Passed"];
+}
 
-        checks.forEach(c => {
-            const meta = STATUS_META[c.status] || ["·", String(c.status || ""), "check-na"];
-            // Security and Bugs failures are the ones that block a merge.
-            const critical = c.status === "fail" && (category === "Security" || category === "Bugs");
-            html += `<tr class="${critical ? "check-row-critical" : ""}">`;
-            html += `<td>${escapeHTML(c.name)}<div class="check-severity">${escapeHTML(c.severity || "")}</div></td>`;
-            html += `<td class="${meta[2]} text-nowrap">${meta[0]} ${escapeHTML(meta[1])}</td>`;
-            html += "<td>" + escapeHTML(c.message || "");
-            if (c.evidence) {
-                html += `<div class="check-evidence"><code>${escapeHTML(c.evidence)}</code></div>`;
-            }
-            html += "</td></tr>";
-        });
-        html += "</tbody></table></div>";
+function renderCategorySummary(checks) {
+    let html = "";
+    groupByCategory(checks).forEach(([category, items]) => {
+        const [cls, label] = categoryStatus(items);
+        html += '<div class="category-summary">';
+        html += `<span class="category-name">${escapeHTML(category)}</span>`;
+        html += `<span class="category-status ${cls}">${label}</span>`;
+        html += "</div>";
     });
+    return html;
+}
+
+function renderCheckDetails(checks) {
+    let html = "";
+    groupByCategory(checks).forEach(([category, items]) => {
+        const [cls, label] = categoryStatus(items);
+        html += '<div class="check-detail-group">';
+        html += '<div class="category-summary">';
+        html += `<span class="category-name">${escapeHTML(category)}</span>`;
+        html += `<span class="category-status ${cls}">${label}</span>`;
+        html += "</div>";
+        items.forEach(c => {
+            const meta = STATUS_META[c.status] || ["\u25cb", "", "check-not-assessed"];
+            html += `<div class="check-detail-row ${meta[2]}">`;
+            html += `<span class="check-icon">${meta[0]}</span> `;
+            html += escapeHTML(c.name);
+            if (c.status === "not_applicable") {
+                html += ' <span class="text-muted">(not applicable to these changes)</span>';
+            } else if (c.status === "not_assessed") {
+                html += ' <span class="text-muted">(not assessed from the diff)</span>';
+            }
+            html += "</div>";
+        });
+        html += "</div>";
+    });
+    return html;
+}
+
+function toggleCheckDetails(button) {
+    const panel = document.getElementById("check-details");
+    const open = panel.style.display === "block";
+    panel.style.display = open ? "none" : "block";
+    button.textContent = open ? "\u25bc Show details" : "\u25b2 Collapse";
+}
+
+function copyFix(button, text) {
+    navigator.clipboard.writeText(text).then(() => {
+        button.textContent = "Copied \u2713";
+        setTimeout(() => { button.textContent = "Copy fix"; }, 2000);
+    }).catch(() => {
+        button.textContent = "Copy failed";
+        setTimeout(() => { button.textContent = "Copy fix"; }, 2000);
+    });
+}
+
+function renderStructuredReview(r) {
+    const checks = r.checks || [];
+    const banner = VERDICT_BANNER[r.overall_result] ||
+                   ["verdict-suggestions", "\u26aa", String(r.overall_result || "UNKNOWN")];
+    const subtitle = verdictSubtitle(checks);
+
+    let html = `<div class="verdict-banner ${banner[0]}">`;
+    html += `<h4>${banner[1]} ${escapeHTML(banner[2])}</h4>`;
+    if (subtitle) html += `<div class="verdict-subtitle">${subtitle}</div>`;
+    html += "</div>";
+
+    if (r.summary) html += `<p class="mb-3">${escapeHTML(r.summary)}</p>`;
+    html += '<div class="mb-3">' + renderEvidenceBadge(r.evidence_strength) + "</div>";
+    if (r.evidence_reason) {
+        html += `<p class="text-muted small mb-3">${escapeHTML(r.evidence_reason)}</p>`;
+    }
+
+    // Findings lead, and only exist when there is something to say. An empty
+    // "Findings (0)" box is worse than no box.
+    const findings = checks.filter(c => c.status === "fail" || c.status === "warning");
+    if (findings.length) {
+        const order = { critical: 0, high: 1, medium: 2, low: 3 };
+        findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+        html += '<h3 class="check-category-title">Findings</h3>';
+        findings.forEach(c => { html += renderFindingCard(c); });
+    }
+
+    if (Array.isArray(r.suggestions) && r.suggestions.length) {
+        html += '<div class="mb-4 mt-3"><h3 class="check-category-title">Suggestions</h3><ul class="mb-0">';
+        r.suggestions.forEach(i => { html += `<li>${escapeHTML(i)}</li>`; });
+        html += "</ul></div>";
+    }
+
+    html += '<h3 class="check-category-title mt-4">Checks</h3>';
+    html += '<div class="category-summary-list">' + renderCategorySummary(checks) + "</div>";
+    html += '<button class="toggle-details" type="button" id="toggle-details-btn">\u25bc Show details</button>';
+    html += '<div id="check-details" style="display:none;">' + renderCheckDetails(checks) + "</div>";
 
     return html;
 }
 
-// GitHub post-back takes markdown, so a structured review has to be flattened
-// before publishing — otherwise the comment would be a raw JSON dump.
+// Same hierarchy as the on-screen review: verdict, findings, then a category
+// roll-up. Individual passing checks are not worth a reviewer's scroll.
 function structuredReviewToMarkdown(r) {
-    const lines = [`## Overall Recommendation`, "", String(r.overall_result || "").replace(/_/g, " "), ""];
-    if (r.summary) lines.push("## Summary", "", r.summary, "");
-    lines.push(`## Evidence Strength`, "", `${r.evidence_strength || "unknown"} — ${r.evidence_reason || ""}`, "");
-    lines.push("## Checklist Results", "");
-    let current = null;
-    r.checks.forEach(c => {
-        if (c.category !== current) { current = c.category; lines.push("", `**${current}**`, ""); }
-        const meta = STATUS_META[c.status] || ["·", c.status];
-        lines.push(`- ${meta[0]} **${c.name}** (${c.severity}) — ${c.message || ""}` +
-                   (c.evidence ? ` \`${c.evidence}\`` : ""));
+    const checks = r.checks || [];
+    const banner = VERDICT_BANNER[r.overall_result] ||
+                   ["", "\u26aa", String(r.overall_result || "UNKNOWN")];
+    const lines = ["**" + banner[1] + " " + banner[2] + "**", ""];
+    if (r.summary) lines.push(r.summary, "");
+
+    const findings = checks.filter(c => c.status === "fail" || c.status === "warning");
+    if (findings.length) {
+        lines.push("### Findings", "");
+        findings.forEach(c => {
+            const icon = c.status === "warning" ? "\ud83d\udfe0" : "\ud83d\udd34";
+            lines.push("**" + icon + " " + c.name + "** (" + c.severity + ")");
+            if (c.evidence) lines.push("", "`" + c.evidence.replace(/`/g, "'") + "`");
+            if (c.message) lines.push("", c.message);
+            if (c.suggested_fix) {
+                lines.push("", "> **Suggested fix:**");
+                c.suggested_fix.split("\n").forEach(line => lines.push("> " + line));
+            }
+            lines.push("");
+        });
+    }
+
+    lines.push("### Checks", "", "| Category | Status |", "|----------|--------|");
+    groupByCategory(checks).forEach(([category, items]) => {
+        lines.push("| " + category + " | " + categoryStatus(items)[1] + " |");
     });
-    if (Array.isArray(r.critical_issues) && r.critical_issues.length) {
-        lines.push("", "## Critical Issues", "");
-        r.critical_issues.forEach(i => lines.push(`- ${i}`));
-    }
-    if (Array.isArray(r.suggestions) && r.suggestions.length) {
-        lines.push("", "## Suggestions", "");
-        r.suggestions.forEach(i => lines.push(`- ${i}`));
-    }
+    lines.push("", "**Evidence Strength:** " + (r.evidence_strength || "unknown"));
+    if (r.evidence_reason) lines.push("", r.evidence_reason);
     return lines.join("\n");
 }
 
@@ -648,11 +949,8 @@ function isStructuredInvestigation(report) {
 }
 
 function renderStructuredInvestigation(r) {
-    const strength = STRENGTH_META[r.evidence_strength] ||
-                     ["bg-secondary", `Evidence: ${r.evidence_strength || "unknown"}`];
-
     let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-3">';
-    html += `<span class="badge ${strength[0]} fs-6">${escapeHTML(strength[1])}</span>`;
+    html += renderEvidenceBadge(r.evidence_strength);
     html += "</div>";
 
     if (r.evidence_reason) {
@@ -697,6 +995,12 @@ function structuredInvestigationToMarkdown(r) {
 // ═══════════════════════════════════════════════════════
 // Shared helpers
 // ═══════════════════════════════════════════════════════
+
+// escapeHTML is for text between tags. Inside an attribute the quotes have
+// to go too, or a crafted filename closes the attribute and opens another.
+function escapeAttr(value) {
+    return escapeHTML(value).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
 
 function escapeHTML(value) {
     const div = document.createElement("div");
@@ -797,10 +1101,24 @@ function clearResult(section) {
 
 // Accepts either the structured JSON review or a markdown string, and keeps
 // lastReport as markdown so publishing to GitHub works for both shapes.
-function renderReview(section, payload) {
+// Which indexed documents fed into this result. Nothing is shown when the
+// knowledge base is off, unreachable, or simply had no relevant match —
+// those cases are indistinguishable to the reader and all mean "model only".
+function renderDocsUsed(docsUsed) {
+    if (!Array.isArray(docsUsed) || !docsUsed.length) return "";
+    const chips = docsUsed
+        .map(d => `<span class="source-chip">${escapeHTML(d.source)} ` +
+                  `<span class="score">${escapeHTML(String(d.score))}</span></span>`)
+        .join(" ");
+    return '<div class="docs-used mt-2 small text-muted">' +
+           '<i class="bi bi-book"></i> Domain docs referenced: ' + chips + "</div>";
+}
+
+function renderReview(section, payload, docsUsed) {
     hideLoading(section);
     const target = document.getElementById(`${section}-result`);
 
+    lastPayload = payload;
     if (isStructuredReview(payload)) {
         lastReport = structuredReviewToMarkdown(payload);
         target.innerHTML = renderStructuredReview(payload);
@@ -811,6 +1129,7 @@ function renderReview(section, payload) {
         lastReport = payload;
         target.innerHTML = renderMarkdown(payload);
     }
+    target.insertAdjacentHTML("beforeend", renderDocsUsed(docsUsed));
 }
 
 function showError(section, message) {
@@ -821,7 +1140,88 @@ function showError(section, message) {
         </div>`;
 }
 
+// Turning the knowledge base on or off only affects this process — a restart
+// falls back to KNOWLEDGE_ENABLED in .env.
+async function toggleKnowledge() {
+    const enabled = document.getElementById("knowledge-toggle").checked;
+    applyKnowledgeVisibility(enabled);
+    try {
+        const response = await fetch(`${API}/settings/knowledge`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || response.status);
+        if (data.enabled) loadDocStatus();
+    } catch (e) {
+        // Leave the switch where the server actually is, not where the click
+        // put it, or the UI claims a state the backend never accepted.
+        document.getElementById("knowledge-toggle").checked = !enabled;
+        applyKnowledgeVisibility(!enabled);
+        alert("Could not change the knowledge base setting: " + e.message);
+    }
+}
+
+function applyKnowledgeVisibility(enabled) {
+    document.getElementById("knowledge-panel").style.display = enabled ? "block" : "none";
+    document.getElementById("knowledge-off-note").style.display = enabled ? "none" : "block";
+}
+
+async function loadKnowledgeSettings() {
+    try {
+        const response = await fetch(`${API}/settings/knowledge`);
+        const data = await response.json();
+        document.getElementById("knowledge-toggle").checked = Boolean(data.enabled);
+        applyKnowledgeVisibility(Boolean(data.enabled));
+        // Only reach for the document list once the feature is actually on;
+        // otherwise Settings would hit Qdrant just by being opened.
+        if (data.enabled) loadDocStatus();
+    } catch (e) {
+        applyKnowledgeVisibility(false);
+    }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     loadSettings();
-    loadDocStatus();
+    loadKnowledgeSettings();
+
+    // The review panel is rebuilt on every result, so its controls are bound
+    // once here rather than per render.
+    const invResult = document.getElementById("inv-result");
+    if (invResult) {
+        invResult.addEventListener("click", (event) => {
+            const toggle = event.target.closest("#toggle-details-btn");
+            if (toggle) { toggleCheckDetails(toggle); return; }
+            const copy = event.target.closest(".copy-fix");
+            if (copy) copyFix(copy, copy.dataset.fix || "");
+        });
+    }
+
+    // Delegated for the same reason as the document list, and because the
+    // editor's rows are built fresh every time the modal opens.
+    const editor = document.getElementById("publish-editor");
+    if (editor) {
+        editor.addEventListener("click", (event) => {
+            const remove = event.target.closest(".pub-remove");
+            if (remove) { remove.closest(".input-group").remove(); return; }
+            const add = event.target.closest(".pub-add");
+            if (add) {
+                const list = add.previousElementSibling;
+                list.insertAdjacentHTML("beforeend", listRow(""));
+                const inputs = list.querySelectorAll(".pub-item");
+                inputs[inputs.length - 1].focus();
+            }
+        });
+    }
+
+    // Delegated: the document list is re-rendered on every refresh, so a
+    // listener bound per button would be lost each time.
+    const docStatus = document.getElementById("doc-status");
+    if (docStatus) {
+        docStatus.addEventListener("click", (event) => {
+            const button = event.target.closest(".doc-remove");
+            if (button) removeDocument(button.dataset.source);
+        });
+    }
 });

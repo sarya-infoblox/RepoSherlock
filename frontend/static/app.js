@@ -645,11 +645,14 @@ function renderTokenStatus(configured, autoPost) {
     const statusDiv = document.getElementById("token-status");
     const warnDiv = document.getElementById("auto-post-warning");
 
+    // One sentence, not two adjacent spans: with no text node between them the
+    // status read as "Token configuredPublishing to GitHub is available"
+    // wherever the margin did not apply — copied text, and screen readers.
     statusDiv.innerHTML = configured
-        ? '<span class="badge bg-success">Token configured</span>' +
-          '<span class="text-muted small ms-2">Publishing to GitHub is available</span>'
-        : '<span class="badge bg-secondary">No token</span>' +
-          '<span class="text-muted small ms-2">Add GITHUB_TOKEN to .env to enable publishing</span>';
+        ? '<i class="bi bi-check-circle-fill text-success"></i> ' +
+          '<span class="small">Token configured — publishing available</span>'
+        : '<i class="bi bi-slash-circle text-secondary"></i> ' +
+          '<span class="small">No token — add GITHUB_TOKEN to .env to publish</span>';
 
     warnDiv.innerHTML = (autoPost && !configured)
         ? '<div class="alert alert-warning small py-2 mb-0">' +

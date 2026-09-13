@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -38,19 +40,57 @@ class PostBackRequest(BaseModel):
 # would put a dict repr in the comment. The frontend does the same for the
 # manual button; this is the server-side equivalent for auto-post.
 
+STRENGTH_DISPLAY = {
+    "strong": ("\U0001f7e2", "Strong"),
+    "moderate": ("\U0001f7e0", "Moderate"),
+    "weak": ("\U0001f534", "Weak"),
+}
+
+
+# A sentence ends at ". " followed by a capital. Version numbers look the same
+# from the left, so a candidate preceded by one is skipped — otherwise
+# "NIOS 9.0. The job..." is cut to "NIOS 9.". No lookbehind: `\d+` is
+# variable width, which Python's re rejects outright.
+_SENTENCE_END = re.compile(r"\.\s+(?=[A-Z])")
+_VERSION_TAIL = re.compile(r"\bv?\d+\.\d+$")
+
+
+def _split_root_cause(root_cause: str) -> tuple[str, bool]:
+    """First sentence, and whether the full text says more than that.
+
+    Mirrors splitRootCause in app.js so a published report reads the same as
+    the one on screen.
+    """
+    text = root_cause or ""
+    for match in _SENTENCE_END.finditer(text):
+        if _VERSION_TAIL.search(text[:match.start()]):
+            continue
+        if match.start() >= len(text) - 20:
+            break
+        return text[:match.start() + 1], True
+    return text, False
+
+
 def _investigation_to_markdown(report: dict) -> str:
-    lines = ["## Root Cause", "", str(report.get("root_cause") or ""), ""]
-    lines += ["## Evidence Strength", "",
-              f"{report.get('evidence_strength', 'unknown')} — "
-              f"{report.get('evidence_reason', '')}", ""]
+    root_cause = str(report.get("root_cause") or "")
+    summary, has_more = _split_root_cause(root_cause)
+    strength = str(report.get("evidence_strength") or "moderate")
+    icon, label = STRENGTH_DISPLAY.get(strength, STRENGTH_DISPLAY["moderate"])
+
+    lines = [f"**{icon} {label} Evidence**"]
+    if report.get("evidence_reason"):
+        lines += ["", str(report["evidence_reason"])]
+    if summary:
+        lines += ["", "### Summary", "", summary]
+    if has_more:
+        lines += ["", "### Root Cause", "", root_cause]
 
     def block(title, items, ordered=False):
         if not items:
             return
-        lines.extend([f"## {title}", ""])
+        lines.extend(["", f"### {title}", ""])
         for i, item in enumerate(items, start=1):
             lines.append(f"{i}. {item}" if ordered else f"- {item}")
-        lines.append("")
 
     block("Evidence", report.get("evidence") or [])
     block("Suggested Fix", report.get("suggested_fix") or [], ordered=True)

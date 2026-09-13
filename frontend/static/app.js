@@ -246,9 +246,17 @@ function notesSection() {
 }
 
 function buildIssueEditor(report) {
-    let html = '<div class="mb-3"><label class="form-label fw-bold">Root Cause</label>' +
-               '<textarea class="form-control" id="pub-root-cause" rows="4">' +
-               escapeHTML(report.root_cause || "") + "</textarea></div>";
+    // Summary is the first sentence of the root cause on screen; here it is a
+    // field of its own, so an edit publishes verbatim instead of being
+    // re-derived from text the user did not touch.
+    const { summary } = splitRootCause(report.root_cause || "");
+
+    let html = '<div class="mb-3"><label class="form-label fw-bold">Summary</label>' +
+               '<textarea class="form-control" id="pub-summary-issue" rows="2">' +
+               escapeHTML(summary) + "</textarea></div>";
+    html += '<div class="mb-3"><label class="form-label fw-bold">Root Cause</label>' +
+            '<textarea class="form-control" id="pub-root-cause" rows="4">' +
+            escapeHTML(report.root_cause || "") + "</textarea></div>";
     html += listSection("Evidence", "evidence", report.evidence);
     html += listSection("Suggested Fix", "suggested_fix", report.suggested_fix);
     html += listSection("Prevention", "prevention", report.prevention);
@@ -363,18 +371,26 @@ function confirmPublish() {
 
     if (publishOriginal.kind === "issue") {
         const report = publishOriginal.data;
+        const summaryText = document.getElementById("pub-summary-issue").value.trim();
         const rootCause = document.getElementById("pub-root-cause").value.trim();
         const evidence = readList("evidence");
         const fix = readList("suggested_fix");
         const prevention = readList("prevention");
+        const original = splitRootCause(report.root_cause || "");
 
         edited = edited
+            || summaryText !== original.summary.trim()
             || rootCause !== String(report.root_cause || "").trim()
             || !sameList(report.evidence, evidence)
             || !sameList(report.suggested_fix, fix)
             || !sameList(report.prevention, prevention);
 
-        const lines = ["## Root Cause", "", rootCause, ""];
+        const lines = [];
+        if (summaryText) lines.push("## Summary", "", summaryText, "");
+        // Only when it adds something beyond the summary already shown.
+        if (rootCause && rootCause !== summaryText) {
+            lines.push("## Root Cause", "", rootCause, "");
+        }
         if (evidence.length) {
             lines.push("## Evidence", "");
             evidence.forEach(e => lines.push(`- ${e}`));
@@ -741,14 +757,28 @@ const RESULT_META = {
     REQUEST_CHANGES:          ["bg-danger", "REQUEST CHANGES"]
 };
 
-// One renderer for every place evidence strength is shown, so a review and
-// an investigation never disagree about what "moderate" looks like.
-// text-dark on warning: Bootstrap's yellow takes white text by default, which
-// is unreadable on this palette.
+// Low-alpha fills rather than Bootstrap's saturated badges: in a dark report
+// bg-warning reads as highlighter. Shared by review and investigation so the
+// two never disagree about what "moderate" looks like.
+const SUBTLE_GREEN  = "background: rgba(63,185,80,0.15); color: #3fb950; border: 1px solid rgba(63,185,80,0.3)";
+const SUBTLE_AMBER  = "background: rgba(210,153,34,0.15); color: #d29922; border: 1px solid rgba(210,153,34,0.3)";
+const SUBTLE_RED    = "background: rgba(248,81,73,0.15); color: #f85149; border: 1px solid rgba(248,81,73,0.3)";
+const SUBTLE_GREY   = "background: rgba(139,148,158,0.15); color: #8b949e; border: 1px solid rgba(139,148,158,0.3)";
+
+const EVIDENCE_STYLE = { strong: SUBTLE_GREEN, moderate: SUBTLE_AMBER, weak: SUBTLE_RED };
+const SEVERITY_STYLE = {
+    critical: SUBTLE_RED, high: SUBTLE_RED,
+    medium: SUBTLE_AMBER, low: SUBTLE_AMBER
+};
+
+function titleCase(value) {
+    const text = String(value || "unknown");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function renderEvidenceBadge(strength) {
-    const colors = { strong: "success", moderate: "warning text-dark", weak: "danger" };
-    const color = colors[strength] || "secondary";
-    return `<span class="badge bg-${color}">Evidence: ${escapeHTML(strength || "unknown")}</span>`;
+    const style = EVIDENCE_STYLE[strength] || SUBTLE_GREY;
+    return `<span class="evidence-badge" style="${style}">${escapeHTML(titleCase(strength))}</span>`;
 }
 
 function isStructuredReview(review) {
@@ -759,13 +789,6 @@ const VERDICT_BANNER = {
     APPROVE:                  ["verdict-approve",     "\ud83d\udfe2", "APPROVE"],
     APPROVE_WITH_SUGGESTIONS: ["verdict-suggestions", "\ud83d\udfe1", "APPROVE WITH SUGGESTIONS"],
     REQUEST_CHANGES:          ["verdict-changes",     "\ud83d\udd34", "REQUEST CHANGES"]
-};
-
-const SEVERITY_COLOUR = {
-    critical: "bg-danger",
-    high:     "bg-danger",
-    medium:   "bg-warning text-dark",
-    low:      "bg-warning text-dark"
 };
 
 function plural(n, word) {
@@ -788,7 +811,7 @@ function verdictSubtitle(checks) {
 function renderFindingCard(check) {
     const severity = check.severity || "low";
     const icon = check.status === "warning" ? "\u26a0" : "\u2715";
-    const colour = SEVERITY_COLOUR[severity] || "bg-secondary";
+    const severityStyle = SEVERITY_STYLE[severity] || SUBTLE_GREY;
 
     const iconClass = check.status === "fail" ? "text-danger" : "text-warning";
 
@@ -796,11 +819,11 @@ function renderFindingCard(check) {
     html += '<div class="finding-header">';
     html += `<span class="finding-icon ${iconClass}">${icon}</span>`;
     html += `<strong>${escapeHTML(check.name)}</strong>`;
-    html += `<span class="badge ${colour}">${escapeHTML(severity)}</span>`;
+    html += `<span class="severity-badge" style="${severityStyle}">${escapeHTML(severity)}</span>`;
     // Only on findings, never on check rows: it marks a result proved by
     // pattern matching rather than judged by a model.
     if (check.source === "deterministic") {
-        html += ' <span class="badge bg-secondary" title="Static analysis">\u26a1</span>';
+        html += ` <span class="severity-badge" style="${SUBTLE_GREY}" title="Static analysis">\u26a1</span>`;
     }
     html += "</div>";
     if (check.evidence) {
@@ -890,7 +913,7 @@ function toggleCheckDetails(button) {
     const panel = document.getElementById("check-details");
     const open = panel.style.display === "block";
     panel.style.display = open ? "none" : "block";
-    button.textContent = open ? "\u25bc Show details" : "\u25b2 Collapse";
+    button.textContent = open ? "\u25bc View all checks" : "\u25b2 Collapse";
 }
 
 function copyFix(button, text) {
@@ -915,11 +938,20 @@ function renderStructuredReview(r) {
     if (subtitle) html += `<div class="verdict-subtitle">${subtitle}</div>`;
     html += "</div>";
 
-    if (r.summary) html += `<p class="mb-3">${escapeHTML(r.summary)}</p>`;
-    html += '<div class="mb-3">' + renderEvidenceBadge(r.evidence_strength) + "</div>";
-    if (r.evidence_reason) {
-        html += `<p class="text-muted small mb-3">${escapeHTML(r.evidence_reason)}</p>`;
+    if (r.summary) {
+        html += '<div class="review-section">';
+        html += '<div class="section-label">Summary</div>';
+        html += `<p class="section-body">${escapeHTML(r.summary)}</p>`;
+        html += "</div>";
     }
+
+    html += '<div class="review-section">';
+    html += '<div class="section-label">Evidence</div>';
+    html += renderEvidenceBadge(r.evidence_strength);
+    if (r.evidence_reason) {
+        html += ` <span class="text-muted small">${escapeHTML(r.evidence_reason)}</span>`;
+    }
+    html += "</div>";
 
     // ── Findings ───────────────────────────────────────────────────────
     // Stated either way: silence about blocking issues is indistinguishable
@@ -940,7 +972,7 @@ function renderStructuredReview(r) {
     html += '<div class="review-section">';
     html += '<div class="section-label">Checks</div>';
     html += '<div class="category-summary-list">' + renderCategorySummary(checks) + "</div>";
-    html += '<button class="toggle-details" type="button" id="toggle-details-btn">\u25bc Show details</button>';
+    html += '<button class="toggle-details" type="button" id="toggle-details-btn">\u25bc View all checks</button>';
     html += '<div id="check-details" style="display:none;">' + renderCheckDetails(checks) + "</div>";
     html += "</div>";
 
@@ -1027,43 +1059,99 @@ function isStructuredInvestigation(report) {
     return report && typeof report === "object" && typeof report.root_cause === "string";
 }
 
+// Evidence strength is the verdict of an investigation: it says how much of
+// the conclusion rests on the data supplied rather than on inference.
+const STRENGTH_BANNER = {
+    strong:   ["verdict-approve",     "\ud83d\udfe2", "Strong"],
+    moderate: ["verdict-suggestions", "\ud83d\udfe0", "Moderate"],
+    weak:     ["verdict-changes",     "\ud83d\udd34", "Weak"]
+};
+
+// Lead with the first sentence, then the full text — but only when there is
+// more to say, so a one-sentence cause is not printed twice.
+//
+// A sentence ends at ". " followed by a capital. Version numbers look the
+// same from the left — "NIOS 9.0. The job..." would otherwise be cut to
+// "NIOS 9." — so a candidate whose preceding text ends in a version is
+// skipped and the next one is tried. Written without lookbehind: Python's
+// `re` cannot express it at all, and in Safari before 16.4 an unsupported
+// lookbehind is a parse error that takes the whole script down.
+const SENTENCE_END = /\.\s+(?=[A-Z])/g;
+const VERSION_TAIL = /\bv?\d+\.\d+$/;
+
+function splitRootCause(text) {
+    const source = text || "";
+    SENTENCE_END.lastIndex = 0;
+    let match;
+    while ((match = SENTENCE_END.exec(source)) !== null) {
+        if (VERSION_TAIL.test(source.slice(0, match.index))) continue;
+        // Too close to the end to be worth a second section.
+        if (match.index >= source.length - 20) break;
+        return { summary: source.slice(0, match.index + 1), hasMore: true };
+    }
+    return { summary: source, hasMore: false };
+}
+
 function renderStructuredInvestigation(r) {
-    let html = '<div class="d-flex flex-wrap align-items-center gap-2 mb-3">';
-    html += renderEvidenceBadge(r.evidence_strength);
+    const rootCause = r.root_cause || "";
+    const { summary, hasMore } = splitRootCause(rootCause);
+    const strength = r.evidence_strength || "moderate";
+    const [cls, icon, label] = STRENGTH_BANNER[strength] || STRENGTH_BANNER.moderate;
+
+    let html = `<div class="verdict-banner ${cls}">`;
+    html += '<div class="review-title">RepoSherlock Investigation</div>';
+    html += `<h4>${icon} ${escapeHTML(label)} Evidence</h4>`;
+    if (r.evidence_reason) {
+        html += `<div class="verdict-subtitle">${escapeHTML(r.evidence_reason)}</div>`;
+    }
     html += "</div>";
 
-    if (r.evidence_reason) {
-        html += `<p class="text-muted small mb-4">${escapeHTML(r.evidence_reason)}</p>`;
+    if (summary) {
+        html += '<div class="review-section">';
+        html += '<div class="section-label">Summary</div>';
+        html += `<p class="section-body">${escapeHTML(summary)}</p>`;
+        html += "</div>";
     }
 
-    html += '<div class="check-category"><h3 class="check-category-title">Root Cause</h3>';
-    html += `<p class="mb-0">${escapeHTML(r.root_cause || "")}</p></div>`;
+    if (hasMore) {
+        html += '<div class="review-section">';
+        html += '<div class="section-label">Root cause</div>';
+        html += '<div class="finding-card finding-high">';
+        html += `<div class="finding-message">${escapeHTML(rootCause)}</div>`;
+        html += "</div></div>";
+    }
 
-    const list = (title, items, ordered) => {
+    const section = (label, items, tag, cssClass) => {
         if (!Array.isArray(items) || !items.length) return "";
-        let out = `<div class="check-category"><h3 class="check-category-title">${escapeHTML(title)}</h3>`;
-        out += ordered ? '<ol class="fix-steps mb-0">' : '<ul class="mb-0">';
+        let out = '<div class="review-section">';
+        out += `<div class="section-label">${escapeHTML(label)}</div>`;
+        out += `<${tag} class="${cssClass}">`;
         items.forEach(i => { out += `<li>${escapeHTML(i)}</li>`; });
-        out += ordered ? "</ol>" : "</ul>";
-        return out + "</div>";
+        return out + `</${tag}></div>`;
     };
 
-    html += list("Evidence", r.evidence, false);
-    html += list("Suggested Fix", r.suggested_fix, true);
-    html += list("Prevention", r.prevention, false);
+    html += section("Evidence", r.evidence, "ul", "evidence-list");
+    html += section("Suggested fix", r.suggested_fix, "ol", "fix-steps");
+    html += section("Prevention", r.prevention, "ul", "prevention-list");
     return html;
 }
 
 // GitHub post-back takes markdown, so flatten before publishing.
 function structuredInvestigationToMarkdown(r) {
-    const lines = ["## Root Cause", "", r.root_cause || "", ""];
-    lines.push("## Evidence Strength", "",
-               `${r.evidence_strength || "unknown"} — ${r.evidence_reason || ""}`, "");
+    const rootCause = r.root_cause || "";
+    const { summary, hasMore } = splitRootCause(rootCause);
+    const strength = r.evidence_strength || "moderate";
+    const [, icon, label] = STRENGTH_BANNER[strength] || STRENGTH_BANNER.moderate;
+
+    const lines = [`**${icon} ${label} Evidence**`];
+    if (r.evidence_reason) lines.push("", r.evidence_reason);
+    if (summary) lines.push("", "### Summary", "", summary);
+    if (hasMore) lines.push("", "### Root Cause", "", rootCause);
+
     const section = (title, items, ordered) => {
         if (!Array.isArray(items) || !items.length) return;
-        lines.push(`## ${title}`, "");
+        lines.push("", `### ${title}`, "");
         items.forEach((i, n) => lines.push(ordered ? `${n + 1}. ${i}` : `- ${i}`));
-        lines.push("");
     };
     section("Evidence", r.evidence, false);
     section("Suggested Fix", r.suggested_fix, true);

@@ -121,7 +121,7 @@ body {
 
 /* ─── Markdown Rendered Content ─────────────────── */
 .result-panel h2 {
-    color: #ffc107;
+    color: #e6edf3;
     font-size: 1.2rem;
     margin-top: 24px;
     margin-bottom: 8px;
@@ -204,14 +204,6 @@ body {
 .check-category:first-of-type {
     margin-top: 8px;
 }
-.check-category-title {
-    font-size: 1.05rem;
-    font-weight: 600;
-    color: #ffc107;
-    padding-bottom: 6px;
-    margin-bottom: 10px;
-    border-bottom: 1px solid #30363d;
-}
 
 .check-table {
     color: #c9d1d9;
@@ -291,7 +283,7 @@ body {
     margin-bottom: 8px;
 }
 .fix-steps li::marker {
-    color: #ffc107;
+    color: #8b949e;
     font-weight: 600;
 }
 
@@ -374,11 +366,19 @@ body {
     border-radius: 8px;
     margin-bottom: 16px;
 }
-.verdict-approve     { background: rgba(63, 185, 80, 0.1);  border: 1px solid rgba(63, 185, 80, 0.3); }
-.verdict-suggestions { background: rgba(210, 153, 34, 0.1); border: 1px solid rgba(210, 153, 34, 0.3); }
-.verdict-changes     { background: rgba(248, 81, 73, 0.1);  border: 1px solid rgba(248, 81, 73, 0.3); }
-.verdict-banner h4 { margin: 0; }
-.verdict-subtitle { font-size: 0.85rem; color: #8b949e; margin-top: 4px; }
+.verdict-approve     { background: rgba(63, 185, 80, 0.08);  border: 1px solid rgba(63, 185, 80, 0.2); }
+.verdict-suggestions { background: rgba(210, 153, 34, 0.08); border: 1px solid rgba(210, 153, 34, 0.2); }
+.verdict-changes     { background: rgba(248, 81, 73, 0.08);  border: 1px solid rgba(248, 81, 73, 0.2); }
+/* The icon carries the colour; the words stay neutral so the banner reads as
+   a heading rather than a highlight. */
+.verdict-banner h4 {
+    margin: 0;
+    font-size: 1.3rem;
+    color: #e6edf3;
+    background: none;
+    text-shadow: none;
+}
+.verdict-subtitle { font-size: 0.82rem; color: #8b949e; margin-top: 4px; }
 
 .finding-card {
     background: #161b22;
@@ -391,7 +391,7 @@ body {
 .finding-card.finding-critical,
 .finding-card.finding-high   { border-left-color: #f85149; }
 .finding-card.finding-medium { border-left-color: #d29922; }
-.finding-card.finding-low    { border-left-color: #ffc107; }
+.finding-card.finding-low    { border-left-color: #d29922; }
 
 .finding-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .finding-icon { font-size: 1rem; }
@@ -423,11 +423,16 @@ body {
 }
 .copy-fix { font-size: 0.75rem; padding: 2px 8px; }
 
-.category-summary { padding: 8px 0; border-bottom: 1px solid #21262d; }
+.category-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 6px 0;
+    border-bottom: 1px solid #21262d;
+}
 .category-summary:last-child { border-bottom: none; }
 .category-name {
-    display: inline-block;
-    width: 140px;
     font-size: 0.85rem;
     color: #c9d1d9;
 }
@@ -506,3 +511,51 @@ body {
 }
 
 .merge-rec { font-size: 0.88rem; color: #c9d1d9; }
+
+/* Issue investigation lists. fix-steps is already styled above. */
+.evidence-list,
+.prevention-list {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+.evidence-list li,
+.prevention-list li {
+    font-size: 0.85rem;
+    color: #c9d1d9;
+    margin-bottom: 4px;
+}
+
+/* Small caption above a verdict banner, naming what was run. */
+.review-title {
+    font-size: 0.7rem;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+/* ─── Result-panel pills ──────────────────────────────────────────────
+   Bootstrap's bg-success / bg-warning / bg-danger are saturated fills built
+   for a light page. In a dark report they read as highlighter. These are the
+   same hues at low alpha with a matching border and text colour. */
+
+.evidence-badge,
+.severity-badge {
+    display: inline-block;
+    border-radius: 12px;
+    font-weight: 500;
+}
+.evidence-badge { padding: 2px 10px; font-size: 0.75rem; }
+.severity-badge { padding: 1px 8px;  font-size: 0.7rem; border-radius: 10px; }
+
+.suggested-fix small { color: #8b949e; }
+
+/* Markers throughout the report, not just fix steps. */
+.evidence-list li::marker,
+.prevention-list li::marker,
+.rec-item::marker,
+.result-panel ol li::marker,
+.result-panel ul li::marker {
+    color: #8b949e;
+}

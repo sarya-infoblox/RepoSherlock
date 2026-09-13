@@ -1,58 +1,23 @@
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# RepoSherlock Maintainers Configuration
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# RepoSherlock Configuration
+# Copy to .github/maintainers.yml and customize.
 #
-# Copy this file to .github/maintainers.yml and customise it.
-# Every option below is optional — the workflows fall back to safe defaults
-# when the file is missing entirely.
-#
-# Setup guide: .github/SETUP.md
+# Every setting is optional — without this file the automation runs with
+# Copilot and email off, and a 14-day stale threshold.
 
-# ─── Testing ────────────────────────────────────────────────────
-# When true, EVERY pull request is treated as if it came from an external
-# contributor, so you can exercise the external-PR path on your own repo
-# without a second account. Leave false in normal use.
-test_mode: false
-
-# ─── GitHub Copilot ─────────────────────────────────────────────
-# Set to false if your account or organisation has no Copilot access.
-# When false, the workflows skip assigning Copilot to issues and skip
-# requesting Copilot as a PR reviewer. Everything else still runs.
-#
-# Copilot steps also need the COPILOT_PAT secret. If that secret is absent
-# the steps are skipped automatically, whatever this value says — so a fork
-# with Copilot enabled but no PAT still completes successfully.
+# Copilot: set to false if you don't have GitHub Copilot.
+# Also needs a COPILOT_PAT secret; without it the Copilot steps are skipped.
 copilot_enabled: true
 
-# ─── Email notifications ────────────────────────────────────────
-# When false (default) no email is sent and no SMTP secrets are needed.
-# When true, set MAIL_USERNAME and MAIL_PASSWORD as repository secrets.
+# Email notifications. Needs MAIL_USERNAME and MAIL_PASSWORD secrets.
 email_enabled: false
+smtp_server: smtp.office365.com
+smtp_port: 587
 
-# SMTP server used when email_enabled is true.
-#   Office 365 : smtp.office365.com : 587
-#   Gmail      : smtp.gmail.com     : 587   (requires an app password)
-email_smtp_server: smtp.office365.com
-email_smtp_port: 587
+# Backlog sweep: days of inactivity before an item is marked stale.
+stale_days: 14
 
-# ─── Maintainers ────────────────────────────────────────────────
-# Who gets @mentioned on new issues and external PRs, and who receives email
-# when email_enabled is true.
-#
-# If this list is omitted, the workflows fall back to querying the GitHub API
-# for collaborators with push access.
-#
-#   github : GitHub username, used for @mentions (required)
-#   email  : address for notifications (only used when email_enabled: true)
-#   role   : lead | reviewer | watcher — informational, not enforced
+# Maintainers: mentioned on triaged issues and external PRs.
+# `email` is only used when email_enabled is true.
 maintainers:
   - github: your-username
-    email: your-email@example.com
-    role: lead
-  # - github: second-maintainer
-  #   email: second@example.com
-  #   role: reviewer
-
-# ─── Stale detection ────────────────────────────────────────────
-# Days without activity before the backlog sweep pings maintainers.
-stale_days: 14
+    email: your-email@company.com

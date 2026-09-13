@@ -1,0 +1,85 @@
+# Optional: marks issues and PRs that have gone quiet. Delete this file to
+# turn it off. Inactivity threshold comes from stale_days in
+# .github/maintainers.yml (default 14).
+
+name: "📋 RepoSherlock Backlog Sweep"
+
+on:
+  schedule:
+    - cron: '0 8 * * 1-5'   # weekdays, 08:00 UTC
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - name: Load config
+        id: cfg
+        run: |
+          set -euo pipefail
+          F=.github/maintainers.yml
+          DAYS=$(grep -E '^[[:space:]]*stale_days:' "$F" 2>/dev/null | head -1 \
+                 | sed -E 's/^[^:]*:[[:space:]]*//' | tr -d '"'"'"' \r')
+          echo "stale_days=${DAYS:-14}" >> "$GITHUB_OUTPUT"
+
+      - name: Sweep stale issues and PRs
+        id: sweep
+        uses: actions/github-script@v7
+        env:
+          STALE_DAYS: ${{ steps.cfg.outputs.stale_days }}
+        with:
+          script: |
+            const days = parseInt(process.env.STALE_DAYS, 10) || 14;
+            const cutoff = new Date(Date.now() - days * 86400000);
+
+            // listForRepo returns pull requests too; `pull_request` is the
+            // only reliable way to tell them apart.
+            const items = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', per_page: 100
+            });
+
+            let issues = 0, prs = 0;
+            for (const item of items) {
+              if (new Date(item.updated_at) > cutoff) continue;
+              // Already flagged — re-commenting every weekday is noise.
+              if (item.labels.some(l => (l.name || l) === 'stale')) continue;
+
+              const isPR = Boolean(item.pull_request);
+              await github.rest.issues.addLabels({
+                ...context.repo, issue_number: item.number, labels: ['stale']
+              });
+
+              // Only issues get a comment. A stale PR's author already sees
+              // it in their own review queue; a label is enough.
+              if (!isPR) {
+                await github.rest.issues.createComment({
+                  ...context.repo, issue_number: item.number,
+                  body: `This issue has had no activity for ${days} days.\n\n` +
+                        `Comment to keep it open, or it may be closed during a future sweep.\n\n` +
+                        `---\n*RepoSherlock backlog sweep*`
+                });
+              }
+              isPR ? prs++ : issues++;
+            }
+
+            core.setOutput('issues', issues);
+            core.setOutput('prs', prs);
+            core.info(`Backlog sweep: ${issues} stale issues, ${prs} stale PRs`);
+
+      - name: Summary
+        run: |
+          echo "### 📋 Backlog sweep" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Threshold: ${{ steps.cfg.outputs.stale_days }} days of inactivity" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale issues marked: ${{ steps.sweep.outputs.issues }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale PRs marked: ${{ steps.sweep.outputs.prs }}" >> "$GITHUB_STEP_SUMMARY"

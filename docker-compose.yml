@@ -1,3 +1,8 @@
+# Project name is pinned: Compose otherwise derives it from the directory,
+# so renaming or moving the checkout would orphan the qdrant volume and
+# rename every container.
+name: reposherlock
+
 # No top-level `version:` key — it is obsolete in Compose v2 and only
 # produces a warning on every command.
 

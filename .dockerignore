@@ -1,0 +1,29 @@
+# Build context is now the repo root, so the automation and tooling
+# directories have to be excluded explicitly.
+.git
+.gitignore
+.github
+.claude
+.venv
+venv
+
+__pycache__
+*.pyc
+*.py[cod]
+
+# Secrets. Without this, COPY . . bakes real API keys into an image layer.
+.env
+.env.*
+!.env.example
+
+# Runtime state — regenerated in the container, and may hold customer docs.
+data/vectorstore
+data/uploads/*.pdf
+data/uploads/*.md
+data/uploads/*.txt
+data/uploads/*.log
+!data/uploads/.gitkeep
+!data/vectorstore/.gitkeep
+
+demo
+*.md

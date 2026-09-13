@@ -42,7 +42,7 @@ on:
       docs_path:
         description: "Path to documentation folder to auto-index"
         required: false
-        default: "RepoSherlock/docs"
+        default: "docs"
         type: string
       gemini_model:
         description: "Gemini model id"
@@ -70,15 +70,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Build from RepoSherlock/, which is a subdirectory of the repo root.
+      # Build from the repo root.
       - name: Build RepoSherlock image
-        working-directory: ./RepoSherlock
         run: docker compose -f docker-compose.ci.yml build app
 
       # --wait blocks on the healthchecks in docker-compose.ci.yml, so this
       # step only returns once the embedding model has finished loading.
       - name: Start RepoSherlock and Qdrant
-        working-directory: ./RepoSherlock
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ inputs.gemini_model }}
@@ -101,7 +99,7 @@ jobs:
             sleep 2
           done
           echo "::error::RepoSherlock did not become healthy within 120s"
-          cd ./RepoSherlock && docker compose -f docker-compose.ci.yml logs --tail 80
+          docker compose -f docker-compose.ci.yml logs --tail 80
           exit 1
 
       - name: Index documentation
@@ -139,10 +137,8 @@ jobs:
       # curl exited non-zero.
       - name: Dump logs on failure
         if: failure()
-        working-directory: ./RepoSherlock
         run: docker compose -f docker-compose.ci.yml logs --tail 200
 
       - name: Stop RepoSherlock
         if: always()
-        working-directory: ./RepoSherlock
         run: docker compose -f docker-compose.ci.yml down -v

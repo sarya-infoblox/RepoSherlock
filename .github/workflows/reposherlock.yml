@@ -164,7 +164,6 @@ jobs:
 
       - name: Stop RepoSherlock
         if: always() && steps.sherlock.outcome == 'success'
-        working-directory: ./RepoSherlock
         run: docker compose -f docker-compose.ci.yml down -v || true
 
       # ── Bugs and enhancements go to Copilot, when it is available ──
@@ -276,7 +275,6 @@ jobs:
 
       - name: Stop RepoSherlock
         if: always() && steps.sherlock.outcome == 'success'
-        working-directory: ./RepoSherlock
         run: docker compose -f docker-compose.ci.yml down -v || true
 
       - name: Notify maintainers

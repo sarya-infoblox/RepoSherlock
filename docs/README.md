@@ -1,8 +1,11 @@
-# Documentation
+# Knowledge Base
 
-- Installing the workflows: [../.github/SETUP.md](../.github/SETUP.md)
-- Configuring maintainers: [../.github/maintainers.yml.template](../.github/maintainers.yml.template)
-- The RepoSherlock service: [../RepoSherlock/README.md](../RepoSherlock/README.md)
+Place documentation files here (PDF, Markdown, text, or log files).
 
-For domain documentation that RepoSherlock should use during reviews,
-see [../RepoSherlock/docs/](../RepoSherlock/docs/).
+When Knowledge Base is enabled in Settings, these documents enhance
+PR reviews and issue investigations with domain-specific context.
+
+The GitHub Action auto-indexes files from this folder during CI.
+For local use, upload through Settings > Knowledge Base.
+
+Supported: `.pdf` `.md` `.txt` `.log`

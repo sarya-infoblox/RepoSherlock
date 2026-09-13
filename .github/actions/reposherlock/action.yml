@@ -24,7 +24,7 @@ inputs:
   docs_path:
     description: "Folder whose documents are indexed for retrieval"
     required: false
-    default: "RepoSherlock/docs"
+    default: "docs"
   gemini_model:
     description: "Gemini model id"
     required: false
@@ -47,14 +47,12 @@ runs:
   steps:
     - name: Build RepoSherlock image
       shell: bash
-      working-directory: ./RepoSherlock
       run: docker compose -f docker-compose.ci.yml build app
 
     # --wait blocks on the healthchecks in docker-compose.ci.yml, so this
     # returns only once the embedding model has finished loading.
     - name: Start RepoSherlock and Qdrant
       shell: bash
-      working-directory: ./RepoSherlock
       env:
         GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         GEMINI_MODEL: ${{ inputs.gemini_model }}
@@ -75,7 +73,7 @@ runs:
           sleep 2
         done
         echo "::error::RepoSherlock did not become healthy within 120s"
-        cd ./RepoSherlock && docker compose -f docker-compose.ci.yml logs --tail 80
+        docker compose -f docker-compose.ci.yml logs --tail 80
         exit 1
 
     - name: Index documentation

@@ -70,7 +70,7 @@ inside the calling job, so later steps can reach it on `localhost:8000`.
 
 ## Optional: Domain Documentation
 
-Put documents in `RepoSherlock/docs/` to enrich reviews and answers with your
+Put documents in `docs/` to enrich reviews and answers with your
 own context. Without them, question issues come back as "not covered" and are
 escalated to a maintainer. Locally, enable it under **Settings → Knowledge
 Base**.

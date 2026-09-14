@@ -108,7 +108,7 @@ jobs:
             }
             await github.rest.issues.addLabels({
               ...context.repo, issue_number: context.issue.number,
-              labels: [category, 'ai-triaged'] });
+              labels: [category] });
 
       # ── Questions are answered from the indexed documentation ──
       - name: Checkout
@@ -214,14 +214,6 @@ jobs:
     needs: config
     runs-on: ubuntu-latest
     steps:
-      - name: Label
-        uses: actions/github-script@v7
-        with:
-          script: |
-            await github.rest.issues.addLabels({
-              ...context.repo, issue_number: context.payload.pull_request.number,
-              labels: ['ai-reviewed'] });
-
       - name: Request Copilot review
         if: needs.config.outputs.copilot_enabled == 'true'
         uses: actions/github-script@v7

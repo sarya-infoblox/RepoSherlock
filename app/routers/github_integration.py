@@ -366,6 +366,29 @@ def triage_from_text(req: IssueTextRequest):
 # and indexed documentation only sharpens that answer. Refusing to reply
 # because nothing was uploaded made the automation look broken on a question
 # it could perfectly well have handled.
+# Headings for the prose block and the step list, by what the issue turned
+# out to be. Both have to vary together: labelling the steps "Answer" while
+# the prose above them is also "Answer" puts two identical headings in one
+# comment.
+#
+# "question" is not one of the classifications investigate_issue returns
+# today, but a how-to lands on expected_behavior and reads the same way.
+ANSWER_HEADING = {
+    "question": "Answer",
+    "expected_behavior": "Answer",
+    "bug": "Suggested Fix",
+    "feature_gap": "Suggested Fix",
+    "configuration_error": "Suggested Fix",
+}
+
+PROSE_HEADING = {
+    "question": "Details",
+    "expected_behavior": "Details",
+    "bug": "Root Cause",
+    "feature_gap": "Root Cause",
+    "configuration_error": "Root Cause",
+}
+
 STRENGTH_TO_COVERAGE = {
     "strong": "fully_covered",
     "moderate": "partially_covered",
@@ -436,15 +459,17 @@ def answer_question(req: IssueTextRequest):
         lines += ["", str(report["classification_reason"])]
     if summary:
         lines += ["", "### Summary", "", summary]
-    # Only when the full answer says more than the summary already did.
+    # Only when the full text says more than the summary already did.
     if has_more:
-        lines += ["", "### Answer", "", answer]
+        lines += ["", f"### {PROSE_HEADING.get(classification, 'Root Cause')}", "", answer]
 
-    # For a question, "suggested_fix" reads as where to look next.
-    resources = [r for r in (report.get("suggested_fix") or []) if str(r).strip()]
-    if resources:
-        lines += ["", "### Suggested Resources", ""]
-        lines += [f"{i}. {r}" for i, r in enumerate(resources, start=1)]
+    # Same field either way, but the heading has to match what the reader
+    # asked. Steps that answer "how do I do X" are instructions, not a fix —
+    # nothing was broken.
+    steps = [r for r in (report.get("suggested_fix") or []) if str(r).strip()]
+    if steps:
+        lines += ["", f"### {ANSWER_HEADING.get(classification, 'Suggested Fix')}", ""]
+        lines += [f"{i}. {r}" for i, r in enumerate(steps, start=1)]
 
     used = result.get("docs_used") or []
     if used:

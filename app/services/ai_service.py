@@ -10,7 +10,6 @@ from dotenv import load_dotenv
 
 from app.config import load_pr_checklist
 from app.llm import get_llm
-from app.services.diff_parser import count_changes, get_changed_filenames
 from app.services.knowledge_service import (
     docs_used,
     format_domain_context,
@@ -128,6 +127,11 @@ def ask_llm(prompt: str, json_mode: bool = False) -> str:
     return text
 
 
+VALID_CLASSIFICATIONS = {
+    "bug", "feature_gap", "expected_behavior", "configuration_error",
+}
+
+
 def investigate_issue(title: str, description: str, logs: str = "") -> dict:
     """
     Takes a GitHub issue and returns an investigation report.
@@ -171,12 +175,43 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
     cannot be "strong".
 
     ═══════════════════════════════════════════════
+    CLASSIFICATION — determine the nature of the issue
+    ═══════════════════════════════════════════════
+
+    Before investigating, determine what the author is actually reporting:
+
+    - BUG: Something that used to work is now broken, or behaves
+      incorrectly against documented behavior.
+    - FEATURE GAP: The tool/system lacks a capability the user needs.
+      Signs: "does not support", "had to do manually", "no way to",
+      "would be nice if", "workaround is to".
+    - EXPECTED BEHAVIOR: The system is working correctly but the user
+      expected different behavior. The fix is documentation, not code.
+    - CONFIGURATION ERROR: The user's setup is wrong. The fix is
+      changing their configuration, not the tool.
+
+    Read what the user ACTUALLY WROTE. If they say "the provider does
+    not support X" — that IS the root cause. Don't treat the downstream
+    error as the root cause when the user already identified the real
+    problem.
+
+    When the issue is a FEATURE GAP:
+    - The root_cause should name the missing capability
+    - The suggested_fix should include "request this as a feature" or
+      "this requires implementation of X" as the primary fix
+    - Workarounds are secondary, not the main suggestion
+    - Do NOT suggest removing something the user explicitly needs
+      as the first fix option
+
+    ═══════════════════════════════════════════════
     RESPONSE FORMAT
     ═══════════════════════════════════════════════
 
     Return ONLY a JSON object. No markdown, no backticks, no preamble.
 
     {{
+      "classification": "bug | feature_gap | expected_behavior | configuration_error",
+      "classification_reason": "one line why",
       "root_cause": "detailed analysis of what is causing this issue",
       "evidence_strength": "strong | moderate | weak",
       "evidence_reason": "one line on why this strength level",
@@ -215,6 +250,12 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
 
     if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
         parsed["evidence_strength"] = "weak"
+
+    # "bug" is the safe default: it is the reading that prompts a fix rather
+    # than closing the issue as working-as-intended.
+    if parsed.get("classification") not in VALID_CLASSIFICATIONS:
+        parsed["classification"] = "bug"
+    parsed["classification_reason"] = str(parsed.get("classification_reason") or "").strip()
 
     return {
         "title": title,
@@ -386,10 +427,258 @@ def _merge_checks(ai_checks: list[dict], deterministic: list[dict]) -> list[dict
     return [by_id.get(check["id"], check) for check in ai_checks]
 
 
-def analyse_pr(title: str, description: str, diff: str = "", files_changed: str = "") -> dict:
+def _render_pr_context(commits: list[dict] | None, comments: list[dict] | None) -> str:
+    """Commit log and prior reviewer comments, as prompt text.
+
+    Empty when the PR came from manual input rather than a GitHub URL — the
+    section then collapses to nothing rather than claiming none exist.
     """
-    Takes a GitHub PR and returns a structured code review.
-    This powers Feature 2 — PR Analyser.
+    if not commits and not comments:
+        return ""
+
+    lines = []
+    if commits:
+        lines.append("    COMMIT MESSAGES:")
+        for c in commits:
+            first = str(c.get("message", "")).strip().splitlines()
+            lines.append(f"      {c.get('sha', '')} {first[0] if first else ''}")
+        lines.append("")
+    if comments:
+        lines.append("    EXISTING REVIEW COMMENTS:")
+        for c in comments:
+            where = f" on {c['path']}:{c['line']}" if c.get("path") else ""
+            state = f" [{c['state']}]" if c.get("state") else ""
+            body = " ".join(str(c.get("body", "")).split())[:300]
+            lines.append(f"      @{c.get('author', 'unknown')}{state}{where}: {body}")
+        lines.append("")
+
+    lines.append(
+        "    Consider the commit messages when judging design decisions — they\n"
+        "    say what the author was trying to do. Where a reviewer has already\n"
+        "    raised something, acknowledge it rather than reporting it as a new\n"
+        "    discovery, and do not contradict it without saying why."
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _recover_truncated_json(raw: str) -> dict | None:
+    """Salvage the fields that did arrive from a reply cut off mid-JSON.
+
+    _parse_review_json already tolerates fences and prose wrappers; the one
+    thing it cannot do is parse an object with no closing brace, which is what
+    an output-token cap produces. Scanning to the last comma at depth 1 finds
+    the end of the last *complete* top-level pair, and closing the object
+    there recovers everything before the cut.
+    """
+    start = raw.find("{")
+    if start < 0:
+        return None
+
+    depth = 0
+    in_string = False
+    escaped = False
+    last_complete = None
+
+    for index, char in enumerate(raw[start:], start):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+        elif char == "," and depth == 1:
+            last_complete = index
+
+    if last_complete is None:
+        return None
+    try:
+        parsed = json.loads(raw[start:last_complete] + "}")
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+VALID_FINDING_SEVERITIES = {"critical", "high", "medium", "low", "positive"}
+
+VERDICT_BY_SEVERITY = {
+    "critical": "request_changes",
+    "high": "request_changes",
+    "medium": "approve_with_suggestions",
+    "low": "approve_with_suggestions",
+}
+
+
+def _engineer_verdict(findings: list[dict]) -> str:
+    """Verdict from the findings, ignoring whatever the model claimed.
+
+    Dominated by the most severe non-positive finding. A "positive" entry is
+    praise, so it never influences the verdict.
+    """
+    ranked = [
+        VERDICT_BY_SEVERITY.get(f.get("severity"))
+        for f in findings
+        if f.get("severity") != "positive"
+    ]
+    if "request_changes" in ranked:
+        return "request_changes"
+    if "approve_with_suggestions" in ranked:
+        return "approve_with_suggestions"
+    return "approve"
+
+
+def engineer_review(
+    title: str,
+    description: str,
+    diff: str,
+    files_changed: str,
+    commit_messages: list[dict] | None = None,
+    review_comments: list[dict] | None = None,
+    domain_context: str = "",
+) -> dict:
+    """
+    Pass 1 of the review: free-form reasoning, no checklist.
+
+    A checklist prompt puts the model in form-filling mode — it answers 22
+    questions and never asks whether the change is a good idea. This asks for
+    a judgement first and constrains only the output shape.
+    """
+    commits_section = ""
+    if commit_messages:
+        commits_section = "\n    COMMIT MESSAGES:\n"
+        for c in commit_messages:
+            first = str(c.get("message", "")).strip().splitlines()
+            commits_section += f"      {c.get('sha', '')}: {first[0] if first else ''}\n"
+
+    reviews_section = ""
+    if review_comments:
+        reviews_section = "\n    EXISTING REVIEWER FEEDBACK:\n"
+        for r in review_comments:
+            where = f" ({r['path']}:{r.get('line', '')})" if r.get("path") else ""
+            body = " ".join(str(r.get("body", "")).split())[:300]
+            reviews_section += f"      @{r.get('author', 'unknown')}{where}: {body}\n"
+
+    if len(diff) > LLM_PROMPT_MAX_CHARS:
+        diff = diff[:LLM_PROMPT_MAX_CHARS] + "\n\n... [TRUNCATED — diff too large] ..."
+
+    prompt = f"""
+    You are a staff-level software engineer reviewing a pull request.
+    Think carefully about what this PR does, whether it does it well,
+    and what the author might have missed.
+
+    Do NOT fill out a checklist. Write a thoughtful review as if you
+    are leaving feedback on GitHub. Be specific — reference files,
+    patterns, and design decisions.
+
+    PR TITLE: {title}
+
+    PR DESCRIPTION: {description or "No description provided."}
+
+    FILES CHANGED: {files_changed or "Not provided"}
+
+    CODE DIFF:
+    {diff or "No diff provided"}
+    {commits_section}
+    {reviews_section}
+    {domain_context}
+
+    Think about:
+    - What is this PR actually doing? Is the approach sound?
+    - Are there any bugs, edge cases, or error handling gaps?
+    - Are there security concerns?
+    - Does the code follow good practices for this language/framework?
+    - Are the commit messages and PR description adequate?
+    - If reviewers already left feedback, has it been addressed?
+    - What would you want changed before approving?
+    - What is done well that you'd want to acknowledge?
+
+    Respond as JSON:
+    {{
+      "summary": "2-3 sentence summary of what this PR does",
+      "assessment": "your overall assessment as a senior engineer — a paragraph of thoughtful analysis covering approach, quality, concerns, and positives",
+      "findings": [
+        {{
+          "severity": "critical | high | medium | low | positive",
+          "title": "short title",
+          "detail": "specific explanation with file/line if applicable",
+          "suggested_fix": "concrete suggestion, or empty string"
+        }}
+      ],
+      "reviewer_feedback_status": "addressed | partially_addressed | not_addressed | no_feedback",
+      "reviewer_feedback_detail": "what was addressed and what wasn't",
+      "verdict_reason": "one sentence why",
+      "merge_recommendation": "should this be merged? one sentence"
+    }}
+
+    IMPORTANT:
+    - findings with severity "positive" are things done WELL
+    - Be specific — "line 42 has X" not "there might be issues"
+    - If commit messages explain a design decision, acknowledge it
+    - If a reviewer flagged something, check whether it was addressed
+    - If you have no concerns, say so clearly — do not invent problems
+    - Do not report a verdict; the application computes it from your findings
+    """
+
+    raw = ask_llm(prompt, json_mode=True)
+    parsed = _parse_review_json(raw) or _recover_truncated_json(raw)
+
+    if not parsed:
+        # Never surface `raw` in a rendered field: the previous fallback put
+        # raw[:500] in "summary" and raw[:200] in "merge_recommendation",
+        # which is why both showed `{ "summary": "This PR adds...`.
+        return {
+            "summary": "Review completed — see the checklist below for details.",
+            "assessment": "",
+            "findings": [],
+            "reviewer_feedback_status": "no_feedback",
+            "reviewer_feedback_detail": "",
+            "verdict": "approve_with_suggestions",
+            "verdict_reason": "The engineering review could not be parsed.",
+            "merge_recommendation": "Review the checklist for details.",
+        }
+
+    findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)]
+    for finding in findings:
+        if finding.get("severity") not in VALID_FINDING_SEVERITIES:
+            finding["severity"] = "medium"
+        finding["suggested_fix"] = str(finding.get("suggested_fix") or "").strip()
+    parsed["findings"] = findings
+
+    for field in ("summary", "assessment", "verdict_reason",
+                  "merge_recommendation", "reviewer_feedback_detail"):
+        parsed[field] = str(parsed.get(field) or "").strip()
+
+    parsed["verdict"] = _engineer_verdict(findings)
+    parsed["reviewer_feedback_status"] = (
+        parsed.get("reviewer_feedback_status")
+        if parsed.get("reviewer_feedback_status") in
+        {"addressed", "partially_addressed", "not_addressed", "no_feedback"}
+        else "no_feedback"
+    )
+    return parsed
+
+
+def _checklist_review(
+    title: str,
+    description: str,
+    diff: str = "",
+    files_changed: str = "",
+    commit_messages: list[dict] | None = None,
+    review_comments: list[dict] | None = None,
+) -> dict:
+    """
+    Pass 2 of the review: the systematic checklist.
+
+    Runs every configured check and reports pass/fail per item. Kept separate
+    from the engineering review because the two answer different questions —
+    "did we look at X" versus "is this PR any good".
 
     Deterministic rules run first and for free; the model is then asked only
     about what a regex cannot settle. The checks themselves come from
@@ -410,9 +699,7 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
 """
 
     # ── Static analysis first: instant, free, and exact about line numbers ──
-    changed_files = get_changed_filenames(diff) if diff else []
-    additions, deletions = count_changes(diff) if diff else (0, 0)
-    deterministic = run_all_deterministic(diff, additions, deletions, changed_files)
+    deterministic = run_all_deterministic(diff)
 
     # A rule only reports what it finds, so silence is not a pass — an
     # unfired rule leaves its check to the model as before.
@@ -420,6 +707,8 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
 
     if len(diff) > LLM_PROMPT_MAX_CHARS:
         diff = diff[:LLM_PROMPT_MAX_CHARS] + "\n\n... [TRUNCATED — diff too large for full review] ..."
+
+    pr_context = _render_pr_context(commit_messages, review_comments)
 
     already_done = ""
     if covered_ids:
@@ -451,7 +740,8 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
     FILES CHANGED: {files_changed if files_changed else "Not provided"}
     CODE DIFF:
     {diff if diff else "No diff provided"}
-{already_done}
+
+{pr_context}{already_done}
     ═══════════════════════════════════════════════
     CHECKLIST — evaluate every item
     ═══════════════════════════════════════════════
@@ -580,6 +870,80 @@ def analyse_pr(title: str, description: str, diff: str = "", files_changed: str 
         "review": parsed,
         "status": "reviewed",
         "format": "json",
+        "docs_used": docs_used(domain_chunks),
+    }
+
+
+
+def analyse_pr(
+    title: str,
+    description: str,
+    diff: str = "",
+    files_changed: str = "",
+    commit_messages: list[dict] | None = None,
+    review_comments: list[dict] | None = None,
+) -> dict:
+    """
+    Two-pass PR review.
+
+    Pass 1 reasons about the change; pass 2 works the checklist. Both are
+    model calls, so this is roughly twice the latency of the checklist alone
+    — the reasoning is the product, and the checklist is the audit trail.
+    """
+    started = time.perf_counter()
+
+    domain_chunks = get_domain_context(f"{title} {description[:300]}")
+    domain_section = format_domain_context(domain_chunks)
+
+    review = engineer_review(
+        title=title,
+        description=description,
+        diff=diff,
+        files_changed=files_changed,
+        commit_messages=commit_messages,
+        review_comments=review_comments,
+        domain_context=domain_section,
+    )
+
+    checklist = _checklist_review(
+        title=title,
+        description=description,
+        diff=diff,
+        files_changed=files_changed,
+        commit_messages=commit_messages,
+        review_comments=review_comments,
+    )
+    checks_payload = checklist.get("review")
+    if not isinstance(checks_payload, dict):
+        # The checklist pass fell back to markdown. Pass 1 still stands on
+        # its own, so the review is reported without the audit trail.
+        checks_payload = {}
+
+    verdict = review.get("verdict", "approve")
+    return {
+        "title": title,
+        "review": {
+            # ── Pass 1: the review itself ──
+            "summary": review.get("summary", ""),
+            "assessment": review.get("assessment", ""),
+            "findings": review.get("findings", []),
+            "reviewer_feedback_status": review.get("reviewer_feedback_status", "no_feedback"),
+            "reviewer_feedback_detail": review.get("reviewer_feedback_detail", ""),
+            "verdict": verdict,
+            "verdict_reason": review.get("verdict_reason", ""),
+            "merge_recommendation": review.get("merge_recommendation", ""),
+            "evidence_strength": checks_payload.get("evidence_strength", "moderate"),
+            "evidence_reason": checks_payload.get("evidence_reason", ""),
+            "docs_used": docs_used(domain_chunks),
+
+            # ── Pass 2: the checklist, shown collapsed ──
+            "checks": checks_payload.get("checks", []),
+            "overall_result": verdict.upper().replace(" ", "_"),
+
+            "elapsed_s": round(time.perf_counter() - started, 1),
+        },
+        "status": "reviewed",
+        "format": "two_pass",
         "docs_used": docs_used(domain_chunks),
     }
 
@@ -863,6 +1227,12 @@ def triage_issue(title: str, body: str) -> dict:
         parsed["evidence_strength"] = "weak"
     if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
         parsed["evidence_strength"] = "weak"
+
+    # "bug" is the safe default: it is the reading that prompts a fix rather
+    # than closing the issue as working-as-intended.
+    if parsed.get("classification") not in VALID_CLASSIFICATIONS:
+        parsed["classification"] = "bug"
+    parsed["classification_reason"] = str(parsed.get("classification_reason") or "").strip()
     parsed["evidence"] = str(parsed.get("evidence") or "")
     parsed["format"] = "json"
     return parsed

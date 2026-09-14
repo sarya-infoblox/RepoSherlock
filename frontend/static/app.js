@@ -264,6 +264,43 @@ function buildIssueEditor(report) {
     return html;
 }
 
+function buildTwoPassEditor(review) {
+    let html = '<div class="mb-3"><label class="form-label fw-bold">Summary</label>' +
+               '<textarea class="form-control" id="pub-summary" rows="2">' +
+               escapeHTML(review.summary || "") + "</textarea></div>";
+    html += '<div class="mb-3"><label class="form-label fw-bold">Assessment</label>' +
+            '<textarea class="form-control" id="pub-assessment" rows="6">' +
+            escapeHTML(review.assessment || "") + "</textarea></div>";
+
+    const findings = Array.isArray(review.findings) ? review.findings : [];
+    html += '<h6 class="mt-3">Findings</h6>';
+    if (!findings.length) html += '<p class="text-muted small">No findings to publish.</p>';
+    findings.forEach((f, i) => {
+        const style = f.severity === "positive" ? SUBTLE_GREEN
+                    : (SEVERITY_STYLE[f.severity] || SUBTLE_GREY);
+        html += '<div class="card mb-2 bg-dark border-secondary pub-finding"' +
+                ` data-index="${i}" data-severity="${escapeAttr(f.severity || "")}">` +
+                '<div class="card-body p-2"><div class="form-check">' +
+                `<input class="form-check-input pub-include" type="checkbox" checked id="pub-f-${i}">` +
+                `<label class="form-check-label" for="pub-f-${i}">` +
+                `<span class="severity-badge" style="${style}">${escapeHTML(f.severity || "")}</span> ` +
+                `<strong>${escapeHTML(f.title || "")}</strong></label></div>` +
+                `<textarea class="form-control mt-1 pub-message" rows="2">${escapeHTML(f.detail || "")}</textarea>` +
+                '<label class="form-label small text-muted mt-2 mb-1">Suggested fix</label>' +
+                `<textarea class="form-control pub-fix" rows="2">${escapeHTML(f.suggested_fix || "")}</textarea>` +
+                "</div></div>";
+    });
+
+    html += '<div class="mb-3 mt-3"><label class="form-label fw-bold">Merge recommendation</label>' +
+            '<textarea class="form-control" id="pub-merge" rows="2">' +
+            escapeHTML(review.merge_recommendation || "") + "</textarea></div>";
+    // The checklist is systematic rather than opinion, so it is published
+    // as-is and not offered for editing.
+    html += '<p class="text-muted small">The detailed checklist is published unchanged.</p>';
+    html += notesSection();
+    return html;
+}
+
 function buildPrEditor(review) {
     let html = '<div class="mb-3"><label class="form-label fw-bold">Summary</label>' +
                '<textarea class="form-control" id="pub-summary" rows="2">' +
@@ -330,7 +367,10 @@ function openPublishEditor() {
     }
     const editor = document.getElementById("publish-editor");
 
-    if (isStructuredReview(lastPayload)) {
+    if (isTwoPassReview(lastPayload)) {
+        publishOriginal = { kind: "two_pass", data: lastPayload };
+        editor.innerHTML = buildTwoPassEditor(lastPayload);
+    } else if (isStructuredReview(lastPayload)) {
         publishOriginal = { kind: "pr", data: lastPayload };
         editor.innerHTML = buildPrEditor(lastPayload);
     } else if (isStructuredInvestigation(lastPayload)) {
@@ -407,6 +447,34 @@ function confirmPublish() {
             lines.push("");
         }
         markdown = lines.join("\n");
+
+    } else if (publishOriginal.kind === "two_pass") {
+        const review = publishOriginal.data;
+        const summary = document.getElementById("pub-summary").value.trim();
+        const assessment = document.getElementById("pub-assessment").value.trim();
+        const mergeRec = document.getElementById("pub-merge").value.trim();
+
+        const kept = [];
+        let changed = false;
+        document.querySelectorAll("#publish-editor .pub-finding").forEach(card => {
+            const original = (review.findings || [])[Number(card.dataset.index)] || {};
+            const detail = card.querySelector(".pub-message").value.trim();
+            const fix = card.querySelector(".pub-fix").value.trim();
+            if (!card.querySelector(".pub-include").checked) { changed = true; return; }
+            if (detail !== String(original.detail || "").trim()) changed = true;
+            if (fix !== String(original.suggested_fix || "").trim()) changed = true;
+            kept.push({ severity: card.dataset.severity, title: original.title, detail, suggested_fix: fix });
+        });
+
+        edited = edited || changed
+            || summary !== String(review.summary || "").trim()
+            || assessment !== String(review.assessment || "").trim()
+            || mergeRec !== String(review.merge_recommendation || "").trim();
+
+        markdown = twoPassReviewToMarkdown({
+            ...review, summary, assessment,
+            findings: kept, merge_recommendation: mergeRec
+        });
 
     } else if (publishOriginal.kind === "pr") {
         const review = publishOriginal.data;
@@ -767,6 +835,7 @@ const SUBTLE_GREEN  = "background: rgba(63,185,80,0.15); color: #3fb950; border:
 const SUBTLE_AMBER  = "background: rgba(210,153,34,0.15); color: #d29922; border: 1px solid rgba(210,153,34,0.3)";
 const SUBTLE_RED    = "background: rgba(248,81,73,0.15); color: #f85149; border: 1px solid rgba(248,81,73,0.3)";
 const SUBTLE_GREY   = "background: rgba(139,148,158,0.15); color: #8b949e; border: 1px solid rgba(139,148,158,0.3)";
+const SUBTLE_BLUE   = "background: rgba(121,192,255,0.15); color: #79c0ff; border: 1px solid rgba(121,192,255,0.3)";
 
 const EVIDENCE_STYLE = { strong: SUBTLE_GREEN, moderate: SUBTLE_AMBER, weak: SUBTLE_RED };
 const SEVERITY_STYLE = {
@@ -928,6 +997,174 @@ function copyFix(button, text) {
         icon.className = "bi bi-clipboard-x text-danger";
         setTimeout(() => { icon.className = "bi bi-clipboard"; }, 2000);
     });
+}
+
+const ENGINEER_VERDICT = {
+    approve:                  ["verdict-approve",     "\ud83d\udfe2", "APPROVE"],
+    approve_with_suggestions: ["verdict-suggestions", "\ud83d\udfe1", "APPROVE WITH SUGGESTIONS"],
+    request_changes:          ["verdict-changes",     "\ud83d\udd34", "REQUEST CHANGES"]
+};
+
+const FEEDBACK_META = {
+    addressed:           ["feedback-addressed",     "Addressed"],
+    partially_addressed: ["feedback-partial",       "Partially addressed"],
+    not_addressed:       ["feedback-not-addressed", "Not addressed"]
+};
+
+function isTwoPassReview(review) {
+    return review && typeof review === "object" && typeof review.assessment === "string";
+}
+
+// Pass-1 findings carry {severity, title, detail} — a different shape from a
+// checklist row, and "positive" is praise rather than a problem.
+function renderEngineerFinding(f) {
+    const severity = f.severity || "medium";
+    const positive = severity === "positive";
+    const icon = positive ? "\u2713" : severity === "low" || severity === "medium" ? "\u26a0" : "\u2715";
+    const iconClass = positive ? "text-success"
+                    : severity === "critical" || severity === "high" ? "text-danger" : "text-warning";
+    const style = positive ? SUBTLE_GREEN : (SEVERITY_STYLE[severity] || SUBTLE_GREY);
+
+    let html = `<div class="finding-card finding-${escapeAttr(severity)}">`;
+    html += '<div class="finding-header">';
+    html += `<span class="finding-icon ${iconClass}">${icon}</span>`;
+    html += `<strong>${escapeHTML(f.title || "")}</strong>`;
+    html += `<span class="severity-badge" style="${style}">${escapeHTML(severity)}</span>`;
+    html += "</div>";
+    if (f.detail) html += `<div class="finding-message">${escapeHTML(f.detail)}</div>`;
+    if (f.suggested_fix) {
+        html += '<div class="suggested-fix">';
+        html += '<div class="d-flex justify-content-between align-items-start">';
+        html += '<small class="text-muted">Suggested fix:</small>';
+        html += '<button class="btn btn-sm p-0 copy-fix copy-icon" type="button" ' +
+                `title="Copy fix" data-fix="${escapeAttr(f.suggested_fix)}">` +
+                '<i class="bi bi-clipboard"></i></button>';
+        html += "</div>";
+        html += `<pre>${escapeHTML(f.suggested_fix)}</pre>`;
+        html += "</div>";
+    }
+    return html + "</div>";
+}
+
+// Defence in depth for a field that arrived holding raw JSON — a cached
+// response from before the parser was fixed, or a provider that ignores
+// json_mode. Renders the inner value if it can be recovered, never a brace.
+function plainText(value, key) {
+    const text = String(value || "");
+    if (!text.trimStart().startsWith("{")) return text;
+    try {
+        const inner = JSON.parse(text);
+        const recovered = inner && typeof inner === "object" ? inner[key] : null;
+        return typeof recovered === "string" ? recovered : "";
+    } catch (e) {
+        return "";
+    }
+}
+
+function renderTwoPassReview(r) {
+    const [cls, icon, label] = ENGINEER_VERDICT[r.verdict] || ENGINEER_VERDICT.approve_with_suggestions;
+    const summary = plainText(r.summary, "summary");
+    const assessment = plainText(r.assessment, "assessment");
+    const mergeRec = plainText(r.merge_recommendation, "merge_recommendation");
+
+    let html = `<div class="verdict-banner ${cls}">`;
+    html += `<div class="review-title">RepoSherlock Review</div>`;
+    html += `<h4>${icon} ${escapeHTML(label)}</h4>`;
+    if (r.verdict_reason) {
+        html += `<div class="verdict-subtitle">${escapeHTML(r.verdict_reason)}</div>`;
+    }
+    html += "</div>";
+
+    if (summary) {
+        html += '<div class="review-section"><div class="section-label">Summary</div>';
+        html += `<p class="section-body">${escapeHTML(summary)}</p></div>`;
+    }
+
+    // The point of pass 1: a paragraph of judgement, not a filled-in form.
+    if (assessment) {
+        html += '<div class="review-section"><div class="section-label">Assessment</div>';
+        html += `<div class="assessment-text">${escapeHTML(assessment)}</div></div>`;
+    }
+
+    if (r.reviewer_feedback_status && r.reviewer_feedback_status !== "no_feedback") {
+        const [fCls, fLabel] = FEEDBACK_META[r.reviewer_feedback_status] || ["", r.reviewer_feedback_status];
+        html += '<div class="review-section"><div class="section-label">Reviewer feedback</div>';
+        html += '<div class="reviewer-feedback">';
+        html += `<div class="feedback-status ${fCls}">${escapeHTML(fLabel)}</div>`;
+        if (r.reviewer_feedback_detail) {
+            html += `<div class="mt-1 small">${escapeHTML(r.reviewer_feedback_detail)}</div>`;
+        }
+        html += "</div></div>";
+    }
+
+    const findings = Array.isArray(r.findings) ? r.findings.slice() : [];
+    const order = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
+    findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+    html += '<div class="review-section"><div class="section-label">Findings</div>';
+    if (findings.length) {
+        findings.forEach(f => { html += renderEngineerFinding(f); });
+    } else {
+        html += '<p class="section-body text-success mb-0">\u2713 No issues found.</p>';
+    }
+    html += "</div>";
+
+    if (mergeRec) {
+        html += '<div class="review-section"><div class="section-label">Merge recommendation</div>';
+        html += `<div class="merge-rec">${escapeHTML(mergeRec)}</div></div>`;
+    }
+
+    // Pass 2 in full, behind one toggle. It is the audit trail, not the review.
+    const checks = r.checks || [];
+    if (checks.length) {
+        html += '<div class="review-section">';
+        html += '<div class="section-label">Detailed checks</div>';
+        html += '<button class="toggle-details" type="button" id="toggle-details-btn">' +
+                '\u25bc View detailed checks</button>';
+        html += '<div id="check-details" style="display:none;">';
+        html += '<div class="category-summary-list mb-3">' + renderCategorySummary(checks) + "</div>";
+        html += renderCheckDetails(checks);
+        html += "</div></div>";
+    }
+
+    html += '<div class="review-section"><div class="section-label">Evidence</div>';
+    html += renderEvidenceBadge(r.evidence_strength);
+    if (r.evidence_reason) {
+        html += ` <span class="text-muted small">${escapeHTML(r.evidence_reason)}</span>`;
+    }
+    html += "</div>";
+
+    return html;
+}
+
+function twoPassReviewToMarkdown(r) {
+    const [, icon, label] = ENGINEER_VERDICT[r.verdict] || ENGINEER_VERDICT.approve_with_suggestions;
+    const summary = plainText(r.summary, "summary");
+    const assessment = plainText(r.assessment, "assessment");
+    const mergeRec = plainText(r.merge_recommendation, "merge_recommendation");
+    const lines = [`**${icon} ${label}**`];
+    if (r.verdict_reason) lines.push("", r.verdict_reason);
+    if (summary) lines.push("", "### Summary", "", summary);
+    if (assessment) lines.push("", "### Assessment", "", assessment);
+    if (r.reviewer_feedback_status && r.reviewer_feedback_status !== "no_feedback") {
+        const [, fLabel] = FEEDBACK_META[r.reviewer_feedback_status] || ["", r.reviewer_feedback_status];
+        lines.push("", "### Reviewer Feedback", "", `**Status:** ${fLabel}`);
+        if (r.reviewer_feedback_detail) lines.push("", r.reviewer_feedback_detail);
+    }
+    const findings = Array.isArray(r.findings) ? r.findings : [];
+    if (findings.length) {
+        lines.push("", "### Findings", "");
+        findings.forEach(f => {
+            const fIcon = f.severity === "positive" ? "\u2705" : "\ud83d\udd34";
+            lines.push(`**${fIcon} ${f.title}** (${f.severity})`);
+            if (f.detail) lines.push("", f.detail);
+            if (f.suggested_fix) lines.push("", `> **Suggested fix:** ${f.suggested_fix}`);
+            lines.push("");
+        });
+    }
+    if (mergeRec) {
+        lines.push("", "### Merge Recommendation", "", mergeRec);
+    }
+    return lines.join("\n");
 }
 
 function renderStructuredReview(r) {
@@ -1095,6 +1332,15 @@ function splitRootCause(text) {
     return { summary: source, hasMore: false };
 }
 
+// What kind of issue this is, which decides whether the fix is code, docs,
+// configuration, or a feature request.
+const CLASSIFICATION_META = {
+    bug:                 ["Bug",                SUBTLE_RED],
+    feature_gap:         ["Feature Gap",        SUBTLE_AMBER],
+    expected_behavior:   ["Expected Behavior",  SUBTLE_GREEN],
+    configuration_error: ["Configuration",      SUBTLE_BLUE]
+};
+
 function renderStructuredInvestigation(r) {
     const rootCause = r.root_cause || "";
     const { summary, hasMore } = splitRootCause(rootCause);
@@ -1106,6 +1352,15 @@ function renderStructuredInvestigation(r) {
     html += `<h4>${icon} ${escapeHTML(label)} Evidence</h4>`;
     if (r.evidence_reason) {
         html += `<div class="verdict-subtitle">${escapeHTML(r.evidence_reason)}</div>`;
+    }
+    html += "</div>";
+
+    const [classLabel, classStyle] =
+        CLASSIFICATION_META[r.classification] || CLASSIFICATION_META.bug;
+    html += '<div class="mb-3">';
+    html += `<span class="evidence-badge" style="${classStyle}">${escapeHTML(classLabel)}</span>`;
+    if (r.classification_reason) {
+        html += ` <span class="text-muted" style="font-size:0.82rem">${escapeHTML(r.classification_reason)}</span>`;
     }
     html += "</div>";
 
@@ -1148,6 +1403,9 @@ function structuredInvestigationToMarkdown(r) {
 
     const lines = [`**${icon} ${label} Evidence**`];
     if (r.evidence_reason) lines.push("", r.evidence_reason);
+    const [classLabel] = CLASSIFICATION_META[r.classification] || CLASSIFICATION_META.bug;
+    lines.push("", `**Classification:** ${classLabel}`);
+    if (r.classification_reason) lines.push("", r.classification_reason);
     if (summary) lines.push("", "### Summary", "", summary);
     if (hasMore) lines.push("", "### Root Cause", "", rootCause);
 
@@ -1289,7 +1547,10 @@ function renderReview(section, payload, docsUsed) {
     const target = document.getElementById(`${section}-result`);
 
     lastPayload = payload;
-    if (isStructuredReview(payload)) {
+    if (isTwoPassReview(payload)) {
+        lastReport = twoPassReviewToMarkdown(payload);
+        target.innerHTML = renderTwoPassReview(payload);
+    } else if (isStructuredReview(payload)) {
         lastReport = structuredReviewToMarkdown(payload);
         target.innerHTML = renderStructuredReview(payload);
     } else if (isStructuredInvestigation(payload)) {

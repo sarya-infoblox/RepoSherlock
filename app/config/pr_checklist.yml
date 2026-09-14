@@ -124,10 +124,6 @@ categories:
         name: Commented-out code
         description: Commented code blocks that should be removed
         severity: low
-      - id: hygiene_pr_too_large
-        name: PR too large
-        description: Too many files or changes for a single review
-        severity: low
       - id: hygiene_committed_secrets
         name: Secrets in committed files
         description: Credentials or secrets in committed config files

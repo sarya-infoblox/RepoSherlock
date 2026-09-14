@@ -49,6 +49,21 @@ def _is_config_file(filename: str) -> bool:
     return bool(_CONFIG_EXT_RE.search(filename))
 
 
+# Rules that look for code patterns only run against code. In Markdown "#"
+# starts a heading, and a fenced example legitimately contains print() and
+# timeout-less requests — none of which are findings against a document.
+# Secrets are deliberately not gated: a real credential in a .yaml or .md
+# is a finding wherever it appears.
+_CODE_EXTENSIONS = (
+    ".py", ".go", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx",
+    ".java", ".rb", ".sh", ".bash",
+)
+
+
+def _is_code_file(filename: str) -> bool:
+    return filename.lower().endswith(_CODE_EXTENSIONS)
+
+
 def _mask(value: str) -> str:
     """Show enough to locate the secret, not enough to use it."""
     value = value.strip()
@@ -148,7 +163,7 @@ _DEBUG_RES = (
 def check_debug_statements(diff: str) -> list[dict]:
     findings = []
     for filename, number, content in get_added_lines(diff):
-        if _is_test_file(filename):
+        if _is_test_file(filename) or not _is_code_file(filename):
             continue
         if _comment_body(content) is not None:
             continue  # a commented-out print is commented-out code, not a debug statement
@@ -180,7 +195,7 @@ def check_missing_timeout(diff: str) -> list[dict]:
     findings = []
     added = get_added_lines(diff)
     for index, (filename, number, content) in enumerate(added):
-        if _is_test_file(filename):
+        if _is_test_file(filename) or not _is_code_file(filename):
             continue
         match = _HTTP_CALL_RE.search(content)
         if not match:
@@ -207,25 +222,6 @@ def check_missing_timeout(diff: str) -> list[dict]:
     return findings
 
 
-# ─────────────────────────── PR size ───────────────────────────
-
-def check_pr_size(additions: int, deletions: int, files_count: int) -> dict | None:
-    total = additions + deletions
-    if total > 1000:
-        return {"status": "fail",
-                "message": f"Very large PR — {total} changed lines across {files_count} file(s). Split it up."}
-    if files_count > 40:
-        return {"status": "fail",
-                "message": f"Very large PR — {files_count} files changed. Split it up."}
-    if total > 500:
-        return {"status": "warning",
-                "message": f"Large PR — {total} changed lines across {files_count} file(s). Consider splitting."}
-    if files_count > 20:
-        return {"status": "warning",
-                "message": f"Large PR — {files_count} files changed. Consider splitting."}
-    return None
-
-
 # ─────────────────────────── commented-out code ───────────────────────────
 
 _CODE_KEYWORD_RE = re.compile(
@@ -233,7 +229,9 @@ _CODE_KEYWORD_RE = re.compile(
     r"|with|function|const|let|var|public|private|async|await|switch|case)\b"
 )
 _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_$][\w.$\[\]'\"]*\s*(=|\+=|-=|:=)\s*\S")
-_CALL_RE = re.compile(r"^[A-Za-z_$][\w.$]*\s*\(.*\)\s*;?$")
+# No whitespace before the paren. With `\s*` there, the Markdown heading
+# "# infoblox_sharedrecord_txt (Data Source)" parsed as a function call.
+_CALL_RE = re.compile(r"^[A-Za-z_$][\w.$]*\(.*\)\s*;?$")
 
 
 def _looks_like_code(text: str) -> bool:
@@ -258,6 +256,8 @@ def _looks_like_code(text: str) -> bool:
 def check_commented_code(diff: str) -> list[dict]:
     findings = []
     for filename, number, content in get_added_lines(diff):
+        if not _is_code_file(filename):
+            continue
         body = _comment_body(content)
         if body is None or not _looks_like_code(body):
             continue
@@ -280,7 +280,6 @@ SECRET_ID_CODE = "security_hardcoded_secrets"
 SECRET_ID_CONFIG = "hygiene_committed_secrets"
 DEBUG_ID = "quality_debug_statements"
 TIMEOUT_ID = "errors_missing_timeout"
-SIZE_ID = "hygiene_pr_too_large"
 COMMENTED_ID = "hygiene_commented_code"
 
 
@@ -319,12 +318,7 @@ def _to_check(check_id: str, status: str, findings: list[dict], index: dict) -> 
     }
 
 
-def run_all_deterministic(
-    diff: str,
-    additions: int = 0,
-    deletions: int = 0,
-    files_changed: list[str] | None = None,
-) -> list[dict]:
+def run_all_deterministic(diff: str) -> list[dict]:
     """Run every deterministic rule and return findings shaped like AI checks."""
     index = _checklist_index()
     checks: list[dict] = []
@@ -344,16 +338,5 @@ def run_all_deterministic(
     ):
         if findings:
             checks.append(_to_check(check_id, "fail", findings, index))
-
-    size = check_pr_size(additions, deletions, len(files_changed or []))
-    if size:
-        checks.append(_to_check(
-            SIZE_ID, size["status"],
-            [{"evidence": f"{additions} additions, {deletions} deletions, "
-                          f"{len(files_changed or [])} files",
-              "message": size["message"],
-              "suggested_fix": "Consider splitting into smaller focused PRs"}],
-            index,
-        ))
 
     return [c for c in checks if c is not None]

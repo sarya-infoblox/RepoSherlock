@@ -168,6 +168,8 @@ def fetch_pr(owner: str, repo: str, pr_number: int) -> dict:
                 "deletions": f["deletions"]
             })
 
+    commit_messages, review_comments = _fetch_pr_context(url)
+
     return {
         "number": pr["number"],
         "title": pr["title"],
@@ -178,8 +180,73 @@ def fetch_pr(owner: str, repo: str, pr_number: int) -> dict:
         "diff": diff,
         "diff_truncated": diff_truncated,
         "files_changed": files,
+        "commit_messages": commit_messages,
+        "review_comments": review_comments,
         "url": pr["html_url"]
     }
+
+
+# Enough to characterise a PR without flooding the prompt. GitHub pages at 30
+# by default, which would silently drop most of a long-running branch.
+_CONTEXT_PER_PAGE = 100
+_MAX_COMMITS = 20
+_MAX_COMMENTS = 30
+_BODY_CHARS = 500
+
+
+def _author_of(payload: dict) -> str:
+    """Login, or a placeholder — `user` is null for a deleted account."""
+    return (payload.get("user") or {}).get("login") or "unknown"
+
+
+def _get_json(url: str) -> list:
+    """GET a list endpoint, or an empty list.
+
+    This is enrichment: a PR review must still happen when the commits
+    endpoint is rate-limited, forbidden on a fork, or simply unreachable.
+    """
+    try:
+        response = requests.get(
+            url, headers=_headers(),
+            params={"per_page": _CONTEXT_PER_PAGE}, timeout=TIMEOUT,
+        )
+        if response.status_code != 200:
+            return []
+        payload = response.json()
+        return payload if isinstance(payload, list) else []
+    except Exception:
+        return []
+
+
+def _fetch_pr_context(pr_url: str) -> tuple[list[dict], list[dict]]:
+    """Commit messages and reviewer comments for a PR."""
+    commits = [
+        {"sha": c["sha"][:7],
+         "message": str((c.get("commit") or {}).get("message") or "")[:_BODY_CHARS]}
+        for c in _get_json(f"{pr_url}/commits")
+        if c.get("sha")
+    ][:_MAX_COMMITS]
+
+    comments: list[dict] = []
+    # Submitted reviews carry an overall verdict; /comments are the inline
+    # notes against specific lines. Both are things a reviewer already said.
+    for review in _get_json(f"{pr_url}/reviews"):
+        if review.get("body"):
+            comments.append({
+                "author": _author_of(review),
+                "state": review.get("state", ""),
+                "body": str(review["body"])[:_BODY_CHARS],
+            })
+    for inline in _get_json(f"{pr_url}/comments"):
+        if inline.get("body"):
+            comments.append({
+                "author": _author_of(inline),
+                "body": str(inline["body"])[:_BODY_CHARS],
+                "path": inline.get("path", ""),
+                "line": inline.get("original_line") or inline.get("line") or "",
+            })
+
+    return commits, comments[:_MAX_COMMENTS]
 
 
 def post_comment(owner: str, repo: str, issue_number: int, comment_body: str) -> dict:

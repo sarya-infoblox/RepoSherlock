@@ -559,3 +559,32 @@ body {
 .result-panel ul li::marker {
     color: #8b949e;
 }
+
+/* ─── Two-pass review ─────────────────────────────────────────────────
+   Pass 1 is a paragraph of judgement; pass 2 is the checklist, collapsed. */
+
+/* A "positive" finding is praise, so it reads green rather than alarming. */
+.finding-card.finding-positive {
+    border-left-color: #3fb950;
+    background: rgba(63, 185, 80, 0.05);
+}
+
+.assessment-text {
+    font-size: 0.9rem;
+    color: #c9d1d9;
+    line-height: 1.6;
+    padding: 8px 0;
+    white-space: pre-wrap;
+}
+
+.reviewer-feedback {
+    background: rgba(121, 192, 255, 0.05);
+    border: 1px solid rgba(121, 192, 255, 0.2);
+    border-radius: 6px;
+    padding: 12px;
+    margin: 8px 0;
+}
+.feedback-status { font-size: 0.82rem; font-weight: 600; }
+.feedback-addressed     { color: #3fb950; }
+.feedback-partial       { color: #d29922; }
+.feedback-not-addressed { color: #f85149; }

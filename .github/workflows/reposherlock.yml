@@ -211,8 +211,11 @@ jobs:
                 ...context.repo, issue_number: context.issue.number, assignees: ['Copilot'] });
             } catch (e) { core.warning('Copilot assignment failed: ' + e.message); }
 
+      # The investigation comment already states the classification and the
+      # cause, so the generic triage notice would be the same news twice.
+      # It stays as the fallback for when no investigation was posted.
       - name: Notify maintainers
-        if: steps.triage.outputs.category != 'question'
+        if: steps.triage.outputs.category != 'question' && steps.investigate.outcome != 'success'
         uses: actions/github-script@v7
         env:
           MAINTAINERS: ${{ needs.config.outputs.maintainers }}
@@ -297,37 +300,6 @@ jobs:
             }
             await github.rest.issues.addLabels({
               ...context.repo, issue_number, labels: ['sherlock-reviewed'] });
-
-      # ── Bugs get an investigation, but no verdict on the issue itself ──
-      - name: Investigate bug
-        if: steps.triage.outputs.category == 'bug' && steps.sherlock.outcome == 'success'
-        id: investigate
-        continue-on-error: true
-        env:
-          # Via the environment, never string interpolation: issue text is
-          # attacker-controlled and would otherwise break out of the shell.
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
-        run: |
-          set -euo pipefail
-          jq -n --arg t "$ISSUE_TITLE" --arg b "${ISSUE_BODY:-}" '{title:$t, body:$b}' > /tmp/bug.json
-          curl -fsS --max-time 120 -X POST http://localhost:8000/github/answer-question \
-            -H 'Content-Type: application/json' -d @/tmp/bug.json > /tmp/bug-out.json
-          jq -r '.comment_body // ""' /tmp/bug-out.json > /tmp/investigation.md
-
-      - name: Post investigation
-        if: steps.triage.outputs.category == 'bug' && steps.investigate.outcome == 'success'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const body = fs.readFileSync('/tmp/investigation.md', 'utf8').trim();
-            // Informational only: no ai-answered label, and the issue stays
-            // open. A bug is resolved by a person, not by being explained.
-            if (body) {
-              await github.rest.issues.createComment({
-                ...context.repo, issue_number: context.issue.number, body });
-            }
 
       - name: Stop RepoSherlock
         if: always() && steps.sherlock.outcome == 'success'

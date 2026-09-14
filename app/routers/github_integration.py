@@ -373,6 +373,37 @@ def triage_from_text(req: IssueTextRequest):
 #
 # "question" is not one of the classifications investigate_issue returns
 # today, but a how-to lands on expected_behavior and reads the same way.
+# An issue body usually reads as prose then pastes the failure. Passing the
+# whole thing as "description" left logs="" , and the strength rubric reads no
+# logs as "nothing to corroborate" — so a report with a full stacktrace still
+# scored weak. Splitting at the first log-shaped line puts the evidence where
+# the prompt looks for it.
+#
+# Deliberately line-anchored and without DOTALL: a `.*Error:` alternative that
+# spans newlines swallows the whole body the moment any line mentions "Error:",
+# leaving no description at all.
+_LOG_LINE_RE = re.compile(
+    r"""^[ \t]*(?:
+          \[?\d{4}-\d{2}-\d{2}        # 2026-09-15 log timestamp
+        | (?:ERROR|WARN(?:ING)?|CRITICAL|FATAL|SEVERE)\b
+        | Traceback\ \(most\ recent\ call\ last\)
+        | File\ "
+        | at\ [\w.$]+\(              # java/js stack frame
+        | [\w.]*(?:Error|Exception)\b[:\s]
+        | Caused\ by:
+        )""",
+    re.MULTILINE | re.VERBOSE,
+)
+
+
+def _split_body_logs(body: str) -> tuple[str, str]:
+    """Prose and pasted output, split at the first log-shaped line."""
+    match = _LOG_LINE_RE.search(body or "")
+    if not match:
+        return body or "", ""
+    return body[:match.start()].strip(), body[match.start():].strip()
+
+
 ANSWER_HEADING = {
     "question": "Answer",
     "expected_behavior": "Answer",
@@ -380,6 +411,19 @@ ANSWER_HEADING = {
     "feature_gap": "Suggested Fix",
     "configuration_error": "Suggested Fix",
 }
+
+# A question gets an answer; a fault gets an investigation.
+COMMENT_HEADER = {
+    "question": "Answer",
+    "expected_behavior": "Answer",
+    "bug": "Investigation",
+    "feature_gap": "Investigation",
+    "configuration_error": "Investigation",
+}
+
+# Evidence and prevention only make sense for a fault. A how-to has no
+# evidence to cite and nothing to prevent.
+QUESTION_CLASSIFICATIONS = {"question", "expected_behavior"}
 
 PROSE_HEADING = {
     "question": "Details",
@@ -416,7 +460,13 @@ def answer_question(req: IssueTextRequest):
     # and a 500 gives it nothing, so the issue is silently left untouched.
     # Returning "not_covered" escalates it to a human instead.
     try:
-        result = investigate_issue(title=req.title, description=req.body or "", logs="")
+        description, logs = _split_body_logs(req.body or "")
+        result = investigate_issue(
+            title=req.title,
+            # Falls back to the title when the body is nothing but a paste.
+            description=description or req.title,
+            logs=logs,
+        )
     except Exception as exc:
         return {
             "comment_body": "\n".join([
@@ -453,7 +503,10 @@ def answer_question(req: IssueTextRequest):
     summary, has_more = _split_root_cause(answer)
     classification = str(report.get("classification") or "bug")
 
-    lines = ["## \U0001f50d RepoSherlock — Answer", "",
+    is_question = classification in QUESTION_CLASSIFICATIONS
+    header = COMMENT_HEADER.get(classification, "Investigation")
+
+    lines = [f"## \U0001f50d RepoSherlock — {header}", "",
              f"**Classification:** {CLASSIFICATION_DISPLAY.get(classification, 'Bug')}"]
     if report.get("classification_reason"):
         lines += ["", str(report["classification_reason"])]
@@ -463,6 +516,11 @@ def answer_question(req: IssueTextRequest):
     if has_more:
         lines += ["", f"### {PROSE_HEADING.get(classification, 'Root Cause')}", "", answer]
 
+    if not is_question:
+        evidence = [e for e in (report.get("evidence") or []) if str(e).strip()]
+        if evidence:
+            lines += ["", "### Evidence", ""] + [f"- {e}" for e in evidence]
+
     # Same field either way, but the heading has to match what the reader
     # asked. Steps that answer "how do I do X" are instructions, not a fix —
     # nothing was broken.
@@ -470,6 +528,11 @@ def answer_question(req: IssueTextRequest):
     if steps:
         lines += ["", f"### {ANSWER_HEADING.get(classification, 'Suggested Fix')}", ""]
         lines += [f"{i}. {r}" for i, r in enumerate(steps, start=1)]
+
+    if not is_question:
+        prevention = [p for p in (report.get("prevention") or []) if str(p).strip()]
+        if prevention:
+            lines += ["", "### Prevention", ""] + [f"- {p}" for p in prevention]
 
     used = result.get("docs_used") or []
     if used:

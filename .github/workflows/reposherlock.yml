@@ -111,12 +111,14 @@ jobs:
               labels: [category] });
 
       # ── Questions are answered from the indexed documentation ──
+      # An enhancement is a request, not a fault: there is nothing to
+      # investigate, so the service is not worth starting.
       - name: Checkout
-        if: steps.triage.outputs.category == 'question'
+        if: steps.triage.outputs.category != 'enhancement'
         uses: actions/checkout@v4
 
       - name: Start RepoSherlock
-        if: steps.triage.outputs.category == 'question'
+        if: steps.triage.outputs.category != 'enhancement'
         id: sherlock
         continue-on-error: true
         uses: ./.github/actions/reposherlock
@@ -125,7 +127,7 @@ jobs:
           github_token: ${{ github.token }}
 
       - name: Ask RepoSherlock
-        if: steps.sherlock.outcome == 'success'
+        if: steps.triage.outputs.category == 'question' && steps.sherlock.outcome == 'success'
         id: answer
         continue-on-error: true
         env:
@@ -142,7 +144,7 @@ jobs:
           echo "coverage=$(jq -r '.coverage // "unknown"' /tmp/a.json)" >> "$GITHUB_OUTPUT"
 
       - name: Post answer
-        if: steps.answer.outcome == 'success'
+        if: steps.triage.outputs.category == 'question' && steps.answer.outcome == 'success'
         uses: actions/github-script@v7
         with:
           script: |
@@ -160,6 +162,37 @@ jobs:
             if (coverage === 'fully_covered') {
               await github.rest.issues.update({
                 ...context.repo, issue_number, state: 'closed', state_reason: 'completed' });
+            }
+
+      # ── Bugs get an investigation, but no verdict on the issue itself ──
+      - name: Investigate bug
+        if: steps.triage.outputs.category == 'bug' && steps.sherlock.outcome == 'success'
+        id: investigate
+        continue-on-error: true
+        env:
+          # Via the environment, never string interpolation: issue text is
+          # attacker-controlled and would otherwise break out of the shell.
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          jq -n --arg t "$ISSUE_TITLE" --arg b "${ISSUE_BODY:-}" '{title:$t, body:$b}' > /tmp/bug.json
+          curl -fsS --max-time 120 -X POST http://localhost:8000/github/answer-question \
+            -H 'Content-Type: application/json' -d @/tmp/bug.json > /tmp/bug-out.json
+          jq -r '.comment_body // ""' /tmp/bug-out.json > /tmp/investigation.md
+
+      - name: Post investigation
+        if: steps.triage.outputs.category == 'bug' && steps.investigate.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/investigation.md', 'utf8').trim();
+            // Informational only: no ai-answered label, and the issue stays
+            // open. A bug is resolved by a person, not by being explained.
+            if (body) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: context.issue.number, body });
             }
 
       - name: Stop RepoSherlock
@@ -264,6 +297,37 @@ jobs:
             }
             await github.rest.issues.addLabels({
               ...context.repo, issue_number, labels: ['sherlock-reviewed'] });
+
+      # ── Bugs get an investigation, but no verdict on the issue itself ──
+      - name: Investigate bug
+        if: steps.triage.outputs.category == 'bug' && steps.sherlock.outcome == 'success'
+        id: investigate
+        continue-on-error: true
+        env:
+          # Via the environment, never string interpolation: issue text is
+          # attacker-controlled and would otherwise break out of the shell.
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+          jq -n --arg t "$ISSUE_TITLE" --arg b "${ISSUE_BODY:-}" '{title:$t, body:$b}' > /tmp/bug.json
+          curl -fsS --max-time 120 -X POST http://localhost:8000/github/answer-question \
+            -H 'Content-Type: application/json' -d @/tmp/bug.json > /tmp/bug-out.json
+          jq -r '.comment_body // ""' /tmp/bug-out.json > /tmp/investigation.md
+
+      - name: Post investigation
+        if: steps.triage.outputs.category == 'bug' && steps.investigate.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/investigation.md', 'utf8').trim();
+            // Informational only: no ai-answered label, and the issue stays
+            // open. A bug is resolved by a person, not by being explained.
+            if (body) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: context.issue.number, body });
+            }
 
       - name: Stop RepoSherlock
         if: always() && steps.sherlock.outcome == 'success'

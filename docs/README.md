@@ -1,11 +1,15 @@
 # Knowledge Base
 
-Place documentation files here (PDF, Markdown, text, or log files).
+Place domain documentation here to enhance PR reviews and issue
+investigations with project-specific context.
 
-When Knowledge Base is enabled in Settings, these documents enhance
-PR reviews and issue investigations with domain-specific context.
+Files in this folder are automatically indexed when the GitHub
+Action runs — no manual upload needed.
 
-The GitHub Action auto-indexes files from this folder during CI.
-For local use, upload through Settings > Knowledge Base.
+Supported formats: `.pdf` `.md` `.txt` `.log`
 
-Supported: `.pdf` `.md` `.txt` `.log`
+For example:
+- API reference documentation
+- Architecture guides
+- Coding standards
+- Runbooks

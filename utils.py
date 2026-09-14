@@ -1,7 +1,6 @@
 """Utility functions for string processing."""
 
 import re
-from typing import Optional
 
 
 def slugify(text: str) -> str:

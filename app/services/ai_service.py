@@ -160,8 +160,23 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
     {logs if logs else "No logs provided"}
 {domain_section}
     ═══════════════════════════════════════════════
-    EVIDENCE STRENGTH — choose one, by these rules
+    EVIDENCE STRENGTH — choose the scale that fits the issue
     ═══════════════════════════════════════════════
+
+    Strength measures how well you answered, and "well" means different
+    things for a question than for a fault report. Pick one scale.
+
+    If the issue is a QUESTION or how-to request — the author wants to know
+    how something works, not to report something broken — judge how completely
+    you answered it:
+
+    strong    You fully answered it with specific, concrete detail: endpoint
+              or API names, field names, ordered steps, or a code example.
+    moderate  You answered it in part; some details are uncertain or missing.
+    weak      You could not meaningfully answer it.
+
+    Otherwise — a bug, a feature gap, a misconfiguration — judge how well the
+    supplied data supports your conclusion:
 
     strong    Logs, stacktrace and description all point to the same root
               cause. The conclusion is supported by direct evidence in the
@@ -171,8 +186,10 @@ def investigate_issue(title: str, description: str, logs: str = "") -> dict:
     weak      Inference only. There is no direct evidence in the provided
               data; the conclusion rests on general knowledge of such systems.
 
-    Judge only what you were given. If no logs were provided, the strength
-    cannot be "strong".
+    On the diagnostic scale, judge only what you were given: with no logs the
+    strength cannot be "strong". That restriction does not apply to a
+    question — a precise, complete answer is strong regardless of logs,
+    because there was never anything to corroborate.
 
     ═══════════════════════════════════════════════
     CLASSIFICATION — determine the nature of the issue
@@ -947,220 +964,6 @@ def analyse_pr(
         "docs_used": docs_used(domain_chunks),
     }
 
-
-# Cosine score below which a chunk counts as unrelated, not merely unhelpful.
-RELEVANCE_FLOOR = float(os.getenv("RAG_RELEVANCE_FLOOR", "0.15"))
-
-
-COVERAGE_TO_STATUS = {
-    "fully_covered": "answered",
-    "partially_covered": "partial_match",
-    "not_covered": "no_relevant_docs",
-}
-
-
-def _suggest_evidence_strength(chunks: list[dict]) -> str:
-    """
-    Strength implied by retrieval alone: how many usable passages there are
-    and how well they scored.
-
-    The model cannot see similarity scores, so left to itself it would be
-    guessing at a rule stated in terms of them. This computes the mechanical
-    part and passes it in; the model may still downgrade it after reading the
-    passages, since "tangentially related" is a judgement about content.
-    """
-    if not chunks:
-        return "weak"
-    top = max(c["score"] for c in chunks)
-    if len(chunks) >= 3 and top >= 0.30:
-        return "strong"
-    if len(chunks) >= 1 and top >= RELEVANCE_FLOOR:
-        return "moderate"
-    return "weak"
-
-
-def ask_docs(question: str) -> dict:
-    """
-    This is RAG in action.
-
-    Step 1: Find relevant chunks from uploaded docs
-    Step 2: Send those chunks + question to Gemini
-    Step 3: Gemini answers using YOUR docs as evidence
-
-    Three outcomes, deliberately kept distinct, because collapsing them makes
-    the tool look blind:
-
-    - answered           the docs answer the question
-    - partial_match      the docs cover the subject but not this question;
-                         the reply says what IS covered and what is missing
-    - no_relevant_docs   nothing retrieved clears RELEVANCE_FLOOR, so there is
-                         nothing to reason over and Gemini is not called
-
-    Sources are reported from Qdrant only. The model is not asked to cite,
-    because a model-authored source list can name a document that was never
-    retrieved, and there is no way to tell that apart from a real citation.
-    """
-    # Step 1 — Retrieve relevant chunks
-    # Imported here, not at module scope: ask_docs is the only RAG consumer
-    # left in this file, and a deployment with the knowledge base off must
-    # never pay for loading the embedding model.
-    from app.services.vector_service import search_similar
-
-    relevant_chunks = search_similar(question, top_k=5)
-
-    if not relevant_chunks:
-        return {
-            "question": question,
-            "answer": {
-                "answer": "No documents uploaded yet. Please upload documents first.",
-                "coverage": "not_covered",
-                "coverage_detail": "The index is empty.",
-                "evidence_strength": "weak",
-                "evidence_reason": "No documents have been indexed.",
-            },
-            "sources": [],
-            "status": "no_docs",
-            "format": "json",
-        }
-
-    # Drop chunks that are not about the subject at all. Retrieval always
-    # returns its top_k, so without this floor an unrelated question still
-    # arrives with five confident-looking citations attached.
-    usable = [c for c in relevant_chunks if c["score"] >= RELEVANCE_FLOOR]
-
-    if not usable:
-        best = max(c["score"] for c in relevant_chunks)
-        return {
-            "question": question,
-            "answer": {
-                "answer": (
-                    "Nothing in the uploaded documents is related to this "
-                    f"question. The closest passage scored {best:.2f} "
-                    f"similarity, below the relevance floor of "
-                    f"{RELEVANCE_FLOOR:.2f}, so there is no basis for an "
-                    "answer here."
-                ),
-                "coverage": "not_covered",
-                "coverage_detail": "The indexed documents do not cover this subject.",
-                "evidence_strength": "weak",
-                "evidence_reason": (
-                    f"Best similarity {best:.2f} is below the floor of "
-                    f"{RELEVANCE_FLOOR:.2f}."
-                ),
-            },
-            "sources": relevant_chunks,
-            "status": "no_relevant_docs",
-            "format": "json",
-        }
-
-    # Step 2 — Build context from chunks
-    context = "\n\n---\n\n".join([
-        f"[Source: {chunk['source']}]\n{chunk['text']}"
-        for chunk in usable
-    ])
-
-    # Retrieval facts, so the strength rule is applied to real numbers.
-    scores = ", ".join(f"{c['source']} at {c['score']:.2f}" for c in usable)
-    suggested = _suggest_evidence_strength(usable)
-
-    # Step 3 — Ask Gemini with context
-    prompt = f"""
-    You are RepoSherlock — an AI documentation assistant.
-
-    Answer the user's question using ONLY the documentation provided below.
-    Do NOT make up information.
-
-    Judge how well the documentation covers the question:
-
-    fully_covered      the documentation answers the question
-    partially_covered  the documentation covers this subject area but does
-                       not contain enough detail to fully answer the question.
-                       Do NOT say you found nothing. Structure the answer as:
-
-                       **What the documentation establishes:**
-                       - [specific facts the docs DO contain about this topic]
-
-                       **What is missing from the documentation:**
-                       - [the specific details needed but not found]
-
-                       **What additional documentation would help:**
-                       - [what source or document would fill the gap]
-
-                       Be specific about what you found. "The documentation
-                       describes record:a with the fields name and ipv4addr,
-                       but contains no record:aaaa object and no ipv6addr
-                       field" is far more useful than "the documentation lacks
-                       specific examples".
-    not_covered        the documentation is unrelated to the question
-
-    Never describe a partially covered question as not covered. Finding
-    related material and identifying the specific gap is the useful answer.
-
-    ═══════════════════════════════════════════════
-    EVIDENCE STRENGTH
-    ═══════════════════════════════════════════════
-
-    {len(usable)} passage(s) were retrieved: {scores}
-
-    strong    3 or more relevant passages with high similarity
-    moderate  1 to 2 relevant passages
-    weak      the passages are only tangentially related to the question
-
-    On those retrieval numbers the strength is "{suggested}". Use that unless
-    the passages are only tangentially related to what was asked, in which
-    case say "weak" and explain why in evidence_reason.
-
-    DOCUMENTATION:
-    {context}
-
-    USER QUESTION: {question}
-
-    ═══════════════════════════════════════════════
-    RESPONSE FORMAT
-    ═══════════════════════════════════════════════
-
-    Return ONLY a JSON object. No backticks, no preamble.
-
-    {{
-      "answer": "the answer text; markdown formatting is allowed here",
-      "coverage": "fully_covered | partially_covered | not_covered",
-      "coverage_detail": "one line on what is present and what is missing",
-      "evidence_strength": "strong | moderate | weak",
-      "evidence_reason": "one line on why this strength level"
-    }}
-
-    Do NOT include a list of sources. The application reports the retrieved
-    documents itself, from the search index.
-    """
-
-    raw = ask_llm(prompt, json_mode=True)
-    parsed = _parse_review_json(raw)
-
-    if parsed is None:
-        # Backward-compatible shape: the UI renders a string as markdown.
-        return {
-            "question": question,
-            "answer": raw,
-            "sources": usable,
-            "status": "answered",
-            "format": "markdown",
-        }
-
-    coverage = parsed.get("coverage")
-    if coverage not in COVERAGE_TO_STATUS:
-        coverage = "fully_covered"
-        parsed["coverage"] = coverage
-    if parsed.get("evidence_strength") not in ("strong", "moderate", "weak"):
-        parsed["evidence_strength"] = suggested
-    parsed["answer"] = str(parsed.get("answer") or "")
-
-    return {
-        "question": question,
-        "answer": parsed,
-        "sources": usable,
-        "status": COVERAGE_TO_STATUS[coverage],
-        "format": "json",
-    }
 
 TRIAGE_CATEGORIES = ("question", "bug", "enhancement")
 

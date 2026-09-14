@@ -408,8 +408,9 @@ ANSWER_HEADING = {
     "question": "Answer",
     "expected_behavior": "Answer",
     "bug": "Suggested Fix",
-    "feature_gap": "Suggested Fix",
     "configuration_error": "Suggested Fix",
+    # Nothing is broken, so there is no fix — only what to build instead.
+    "feature_gap": "Recommendations",
 }
 
 # A question gets an answer; a fault gets an investigation.
@@ -417,8 +418,9 @@ COMMENT_HEADER = {
     "question": "Answer",
     "expected_behavior": "Answer",
     "bug": "Investigation",
-    "feature_gap": "Investigation",
     "configuration_error": "Investigation",
+    # A missing capability is not a fault to investigate — nothing is broken.
+    "feature_gap": "Analysis",
 }
 
 # Evidence and prevention only make sense for a fault. A how-to has no
@@ -429,8 +431,17 @@ PROSE_HEADING = {
     "question": "Details",
     "expected_behavior": "Details",
     "bug": "Root Cause",
-    "feature_gap": "Root Cause",
     "configuration_error": "Root Cause",
+    "feature_gap": "Analysis",
+}
+
+# The list heading under the prose block. For a gap the model's evidence is
+# what the absence costs, so it reads as Impact rather than Evidence; and
+# there is nothing to prevent, so that section is dropped.
+SUPPORTING_HEADING = {
+    "bug": "Evidence",
+    "configuration_error": "Evidence",
+    "feature_gap": "Impact",
 }
 
 STRENGTH_TO_COVERAGE = {
@@ -517,9 +528,10 @@ def answer_question(req: IssueTextRequest):
         lines += ["", f"### {PROSE_HEADING.get(classification, 'Root Cause')}", "", answer]
 
     if not is_question:
-        evidence = [e for e in (report.get("evidence") or []) if str(e).strip()]
-        if evidence:
-            lines += ["", "### Evidence", ""] + [f"- {e}" for e in evidence]
+        support = [e for e in (report.get("evidence") or []) if str(e).strip()]
+        if support:
+            heading = SUPPORTING_HEADING.get(classification, "Evidence")
+            lines += ["", f"### {heading}", ""] + [f"- {e}" for e in support]
 
     # Same field either way, but the heading has to match what the reader
     # asked. Steps that answer "how do I do X" are instructions, not a fix —
@@ -529,7 +541,9 @@ def answer_question(req: IssueTextRequest):
         lines += ["", f"### {ANSWER_HEADING.get(classification, 'Suggested Fix')}", ""]
         lines += [f"{i}. {r}" for i, r in enumerate(steps, start=1)]
 
-    if not is_question:
+    # Prevention is a fault-report idea: a feature that was never built is
+    # not something to stop recurring.
+    if not is_question and classification != "feature_gap":
         prevention = [p for p in (report.get("prevention") or []) if str(p).strip()]
         if prevention:
             lines += ["", "### Prevention", ""] + [f"- {p}" for p in prevention]

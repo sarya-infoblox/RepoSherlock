@@ -33,6 +33,14 @@ inputs:
     description: "Token the app uses for its own GitHub reads (optional)"
     required: false
     default: ""
+  knowledge_enabled:
+    description: >
+      Whether reviews and answers are enriched with the documents in
+      docs_path. "on" or "off". There is no separate switch for the
+      automation: get_domain_context() gates every caller on this value, and
+      the image carries no .env to fall back on.
+    required: false
+    default: "on"
 
 outputs:
   url:
@@ -58,6 +66,7 @@ runs:
         GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         GEMINI_MODEL: ${{ inputs.gemini_model }}
         GITHUB_TOKEN: ${{ inputs.github_token }}
+        KNOWLEDGE_ENABLED: ${{ inputs.knowledge_enabled }}
         REPO_OWNER: ${{ github.repository_owner }}
       run: |
         set -euo pipefail
@@ -81,18 +90,31 @@ runs:
             -e GITHUB_TOKEN="${GITHUB_TOKEN}" \
             -e QDRANT_HOST=sherlock-qdrant \
             -e QDRANT_PORT=6333 \
-            -e KNOWLEDGE_ENABLED=on \
+            -e KNOWLEDGE_ENABLED="${KNOWLEDGE_ENABLED}" \
             -e REPOSHERLOCK_TLS=off \
             "$IMAGE"
         else
           echo "::notice::GHCR image not available — building from source"
 
+          # An override rather than an edit: docker-compose.ci.yml forwards
+          # only the variables named in its own environment block, and adding
+          # one there would mean changing a tracked file. Merging an override
+          # keeps both start paths on the same setting.
+          cat > /tmp/rs-knowledge.yml <<YML
+          services:
+            app:
+              environment:
+                KNOWLEDGE_ENABLED: "${KNOWLEDGE_ENABLED}"
+          YML
+
           # --wait blocks on the compose healthchecks, so this returns only
           # once the embedding model has finished loading.
           if [ -f docker-compose.ci.yml ]; then
-            docker compose -f docker-compose.ci.yml up -d --build --wait
+            docker compose -f docker-compose.ci.yml -f /tmp/rs-knowledge.yml \
+              up -d --build --wait
           else
-            docker compose up -d --build --wait
+            docker compose -f docker-compose.yml -f /tmp/rs-knowledge.yml \
+              up -d --build --wait
           fi
         fi
 

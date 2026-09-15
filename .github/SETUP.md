@@ -15,6 +15,9 @@ Your repo → **Settings → Secrets and variables → Actions → New repositor
 
 `GITHUB_TOKEN` is **not** in this list: Actions provides it automatically.
 
+Issues are triaged and labelled even without the API key. PR reviews require
+the key — the Action will fail with a clear error if it is missing.
+
 ### 2. Create the maintainers config
 
 Copy `.github/maintainers.yml.template` to `.github/maintainers.yml` and set
@@ -83,8 +86,10 @@ Base**.
 be enabled under Settings → Actions → General.
 
 **RepoSherlock fails to start.** Check the run log. The usual cause is a
-missing `GEMINI_API_KEY`. Labelling and notifications still happen; only the AI
-steps are skipped.
+missing `GEMINI_API_KEY`, and the two paths differ: an **issue** still gets
+triaged, labelled and escalated to maintainers, with a warning in the log and
+the AI steps skipped. A **pull request** fails at the first step with an error,
+because a review without a model is nothing at all.
 
 **Copilot assignment fails.** `COPILOT_PAT` needs `repo` scope, or set
 `copilot_enabled: false`. Either way the run stays green — the step warns and

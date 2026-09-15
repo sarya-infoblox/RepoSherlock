@@ -208,11 +208,14 @@ jobs:
                 ...context.repo, issue_number: context.issue.number, assignees: ['Copilot'] });
             } catch (e) { core.warning('Copilot assignment failed: ' + e.message); }
 
-      # The investigation comment already states the classification and the
-      # cause, so the generic triage notice would be the same news twice.
-      # It stays as the fallback for when no investigation was posted.
+      # The fallback for when nothing else commented. An investigation already
+      # states the classification and the cause, so posting the generic triage
+      # notice alongside it would be the same news twice — but a question whose
+      # answer step failed would otherwise get a label and silence.
       - name: Notify maintainers
-        if: steps.triage.outputs.category != 'question' && steps.investigate.outcome != 'success'
+        if: |
+          (steps.triage.outputs.category == 'question' && steps.answer.outcome != 'success') ||
+          (steps.triage.outputs.category != 'question' && steps.investigate.outcome != 'success')
         uses: actions/github-script@v7
         env:
           MAINTAINERS: ${{ needs.config.outputs.maintainers }}

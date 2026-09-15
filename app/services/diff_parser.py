@@ -86,26 +86,3 @@ def get_added_lines(diff: str) -> list[tuple[str, int, str]]:
         for entry in parse_diff(diff)
         for line in entry["added_lines"]
     ]
-
-
-def get_changed_filenames(diff: str) -> list[str]:
-    """Filenames touched by the diff, in the order they appear."""
-    seen, names = set(), []
-    for entry in parse_diff(diff):
-        if entry["filename"] not in seen:
-            seen.add(entry["filename"])
-            names.append(entry["filename"])
-    return names
-
-
-def count_changes(diff: str) -> tuple[int, int]:
-    """(additions, deletions) counted from parsed hunks.
-
-    Counting `diff.count("\\n+")` instead would also count the `+++` file
-    headers, inflating every PR by one line per file.
-    """
-    parsed = parse_diff(diff)
-    return (
-        sum(len(e["added_lines"]) for e in parsed),
-        sum(len(e["removed_lines"]) for e in parsed),
-    )

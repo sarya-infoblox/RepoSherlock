@@ -97,8 +97,12 @@ async def home(request: Request):
     )
 
 
+# Sync, not async: this probes the embedder, Qdrant and the model, and the
+# model call can take the full GEMINI_TIMEOUT. On the event loop that stalls
+# every concurrent request for the duration; FastAPI runs a sync endpoint in
+# the threadpool instead.
 @app.get("/diagnostics")
-async def diagnostics():
+def diagnostics():
     """
     Probe each layer so a slow session can be attributed without guesswork.
 

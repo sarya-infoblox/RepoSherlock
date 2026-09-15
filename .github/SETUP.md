@@ -1,6 +1,5 @@
 ## Installation Options
 
-**Lightweight (recommended)**
 
 Copy only the `.github/` folder into your repo. RepoSherlock runs from a
 pre-built image — no source code needed.

@@ -53,6 +53,22 @@ Disabled by default — everything works without it.
 | Automation | GitHub Actions | Free |
 | Deployment | Docker Compose | Free |
 
+## Installation
+
+### For GitHub Actions only (recommended)
+
+Copy the `.github/` folder into your repo and add one secret.
+See [.github/SETUP.md](.github/SETUP.md).
+
+### For local use
+
+```bash
+cp .env.example .env
+# Add your GEMINI_API_KEY
+docker compose up --build
+# Open http://localhost:8000
+```
+
 ## Quick Start
 
 ```bash

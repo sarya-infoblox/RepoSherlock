@@ -1,3 +1,34 @@
+## Installation Options
+
+**Lightweight (recommended)**
+
+Copy only the `.github/` folder into your repo. RepoSherlock runs from a
+pre-built image — no source code needed.
+
+```text
+your-repo/
+├── .github/
+│   ├── actions/reposherlock/action.yml
+│   ├── workflows/reposherlock.yml
+│   ├── workflows/reposherlock-backlog.yml
+│   ├── maintainers.yml
+│   └── SETUP.md
+└── docs/                    (optional — domain documentation)
+```
+
+1. Copy the `.github/` folder into your repo
+2. Add a `GEMINI_API_KEY` secret (Settings → Secrets → Actions)
+3. Create `.github/maintainers.yml` from the template
+4. Put domain docs in `docs/` (optional)
+5. Push — automation starts on the next issue or PR
+
+> The pre-built image has to exist first. Until `📦 Publish Image` has run
+> on the source repository, the action falls back to building from source,
+> which needs `Dockerfile`, `requirements.txt`, `app/` and `frontend/`
+> present — the full checkout, not just `.github/`.
+
+---
+
 # RepoSherlock — Setup Guide
 
 ## Quick Start (3 steps)

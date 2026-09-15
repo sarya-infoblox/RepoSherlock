@@ -490,6 +490,10 @@ def answer_question(req: IssueTextRequest):
             ]),
             "coverage": "not_covered",
             "evidence_strength": "weak",
+            # Nothing was analysed. "bug" is the same safe default the
+            # investigation itself falls back to: it prompts a fix rather
+            # than closing the issue as working-as-intended.
+            "classification": "bug",
         }
 
     report = result.get("report")
@@ -507,6 +511,7 @@ def answer_question(req: IssueTextRequest):
             "comment_body": body,
             "coverage": "partially_covered" if text else "not_covered",
             "evidence_strength": "weak",
+            "classification": "bug",
         }
 
     strength = str(report.get("evidence_strength") or "weak")
@@ -563,6 +568,7 @@ def answer_question(req: IssueTextRequest):
         "coverage": STRENGTH_TO_COVERAGE.get(strength, "partially_covered")
                     if answer else "not_covered",
         "evidence_strength": strength,
+        "classification": classification,
     }
 
 

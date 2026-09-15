@@ -102,19 +102,15 @@ jobs:
                                 && c.body && c.body.includes(FOOTER));
             }
 
-            // The endpoint does not return a classification field, so it is
-            // read back out of the comment it produced. Keep in step with
-            // CLASSIFICATION_DISPLAY in app/routers/github_integration.py.
+            // Slugs as the endpoint returns them, not display names.
             const LABEL_FOR = {
-              'Bug': 'bug',
-              'Feature Gap': 'enhancement',
-              'Expected Behavior': 'question',
-              'Configuration': 'bug',
+              question: 'question',
+              expected_behavior: 'question',
+              bug: 'bug',
+              feature_gap: 'enhancement',
+              configuration_error: 'bug',
             };
-            function classify(body) {
-              const m = body.match(/\*\*Classification:\*\*\s*(.+)/);
-              return m ? m[1].trim() : 'Bug';
-            }
+            const QUESTION_KINDS = ['question', 'expected_behavior'];
 
             const all = await github.paginate(github.rest.issues.listForRepo,
               { ...context.repo, state: 'open', per_page: 100 });
@@ -157,6 +153,7 @@ jobs:
                 const data = await resp.json();
                 const comment = (data.comment_body || '').trim();
                 const coverage = data.coverage || 'unknown';
+                const classification = data.classification || 'bug';
                 if (!comment) {
                   core.warning(`#${issue.number}: empty response`);
                   stats.failed++;
@@ -166,14 +163,13 @@ jobs:
                 await github.rest.issues.createComment({
                   ...context.repo, issue_number: issue.number, body: comment });
 
-                const display = classify(comment);
                 const existing = issue.labels.map(l => (l.name || l));
                 const labels = [];
-                const label = LABEL_FOR[display] || 'bug';
+                const label = LABEL_FOR[classification] || 'bug';
                 if (!existing.includes(label)) labels.push(label);
 
                 // Only a fully covered question is actually resolved.
-                if (display === 'Expected Behavior' && coverage === 'fully_covered') {
+                if (QUESTION_KINDS.includes(classification) && coverage === 'fully_covered') {
                   labels.push('ai-answered');
                   await github.rest.issues.update({
                     ...context.repo, issue_number: issue.number,
@@ -187,7 +183,7 @@ jobs:
                 }
 
                 stats.reviewed++;
-                core.info(`#${issue.number}: done (${display}, ${coverage})`);
+                core.info(`#${issue.number}: done (${classification}, ${coverage})`);
               } catch (err) {
                 core.warning(`#${issue.number}: ${err.message}`);
                 stats.failed++;

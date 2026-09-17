@@ -89,7 +89,7 @@ Open an issue. The automation triggers on its own.
 |------|---------|---------|
 | `reposherlock.yml` | issue opened, PR opened/updated | Triage, label, answer, review, notify |
 | `reposherlock-backlog.yml` | weekdays 08:00 UTC, or manual | Marks inactive issues and PRs stale |
-| `reposherlock-setup.yml` | called by other workflows | Builds and starts RepoSherlock on the runner |
+| `action.yml` | called by other workflows | Builds and starts RepoSherlock on the runner |
 
 `.github/actions/reposherlock/` is a composite action that runs the service
 inside the calling job, so later steps can reach it on `localhost:8000`.

@@ -7,10 +7,10 @@ pre-built image — no source code needed.
 ```text
 your-repo/
 ├── .github/
-│   ├── actions/reposherlock/action.yml
-│   ├── workflows/reposherlock.yml
-│   ├── workflows/reposherlock-backlog.yml
-│   ├── maintainers.yml
+│   ├── actions/reposherlock/action.yml  (needed)
+│   ├── workflows/reposherlock.yml  (needed)
+│   ├── workflows/reposherlock-backlog.yml  (optional)
+│   ├── maintainers.yml (optional)
 │   └── SETUP.md
 └── docs/                    (optional — domain documentation)
 ```
